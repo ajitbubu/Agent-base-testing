@@ -1,0 +1,12 @@
+flowchart TB
+  UI[Web UI / CLI / CI] --> GW[API Gateway]
+  GW --> CP[Control Plane]
+  CP --> PG[(PostgreSQL)]
+  CP --> Redis[(Redis)]
+  CP --> Obj[(Object Storage)]
+  CP --> Queue[(Durable Queue)]
+  Queue --> EC[Execution Controller]
+  EC --> Workers[Isolated Workers]
+  Workers --> APIs[Target APIs]
+  CP --> AI[AI Orchestrator]
+  AI --> Models[Model Providers]

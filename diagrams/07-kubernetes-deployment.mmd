@@ -1,0 +1,11 @@
+flowchart TB
+  Ingress[Ingress / WAF] --> API[Control-plane Pods]
+  API --> PG[(Managed PostgreSQL)]
+  API --> Redis[(Managed Redis)]
+  API --> Queue[(Queue)]
+  Queue --> Controller[Execution Controller]
+  Controller --> NS[Per-run Kubernetes Jobs]
+  Vault[Secret Manager] --> API
+  Vault --> NS
+  Observability[OTel / Prometheus / Logs] --> API
+  Observability --> NS

@@ -1,0 +1,32 @@
+{
+  "generatedFiles": [
+    ".env.example",
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "MANIFEST.json",
+    "README.md",
+    "apps/api/package.json",
+    "apps/api/src/ai.js",
+    "apps/api/src/openapi.js",
+    "apps/api/src/repository.js",
+    "apps/api/src/server.js",
+    "apps/web/app/globals.css",
+    "apps/web/app/layout.js",
+    "apps/web/app/page.js",
+    "apps/web/package.json",
+    "apps/worker/package.json",
+    "apps/worker/src/executor.js",
+    "apps/worker/src/server.js",
+    "apps/worker/test/executor.test.js",
+    "database/schema.sql",
+    "docker-compose.yml",
+    "docs/ADR-001-modular-monolith.md",
+    "docs/ARCHITECTURE.md",
+    "docs/BUILD_PLAN.md",
+    "docs/CODEX_GUIDE.md",
+    "examples/openapi.json",
+    "package.json",
+    "packages/test-schema/package.json",
+    "packages/test-schema/src/index.js"
+  ]
+}

@@ -1,0 +1,17 @@
+sequenceDiagram
+  participant U as User/CI
+  participant C as Control Plane
+  participant Q as Queue
+  participant E as Execution Controller
+  participant W as Worker
+  participant T as Target API
+  U->>C: Start suite run
+  C->>C: Authorize and freeze snapshot
+  C->>Q: Publish execution request
+  Q->>E: Deliver request
+  E->>W: Create isolated job
+  W->>T: Execute requests
+  T-->>W: Responses
+  W->>W: Evaluate and redact
+  W-->>C: Signed result event
+  C-->>U: Status and report

@@ -1,0 +1,28 @@
+openapi: 3.1.0
+info:
+  title: API Quality Platform API
+  version: 0.1.0
+servers:
+  - url: https://api.example.com/v1
+paths:
+  /projects:
+    get:
+      operationId: listProjects
+      responses:
+        '200':
+          description: Project collection
+  /test-suites/{suiteId}/runs:
+    post:
+      operationId: startTestSuiteRun
+      parameters:
+        - in: path
+          name: suiteId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        '202':
+          description: Execution accepted

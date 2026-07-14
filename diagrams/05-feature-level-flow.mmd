@@ -1,0 +1,8 @@
+flowchart LR
+  Discover[Discover APIs] --> Design[Design / Generate Tests]
+  Design --> Configure[Configure Environment and Secrets]
+  Configure --> Execute[Execute]
+  Execute --> Diagnose[Diagnose Failures]
+  Diagnose --> Govern[Govern and Approve]
+  Govern --> Improve[Improve Coverage]
+  Improve --> Design

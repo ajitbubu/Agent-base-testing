@@ -1,0 +1,6 @@
+flowchart LR
+  Cloud[Cloud Control Plane] -->|Outbound secure job channel| Agent[Customer-hosted Agent]
+  Agent --> InternalAPI[Internal APIs]
+  Agent --> InternalDB[Internal DB]
+  Agent --> InternalMQ[Internal Messaging]
+  Agent -->|Redacted results| Cloud

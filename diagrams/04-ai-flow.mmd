@@ -1,0 +1,10 @@
+flowchart LR
+  Input[Spec / Test / Failure Evidence] --> Auth[Authorization]
+  Auth --> Redact[Secret and PII Redaction]
+  Redact --> Retrieve[RAG Retrieval]
+  Retrieve --> Prompt[Prompt Template]
+  Prompt --> Model[Approved Model]
+  Model --> Validate[Structured Output Validation]
+  Validate --> Policy[Policy Check]
+  Policy --> Review[Human Review]
+  Review --> Save[Approved Product Asset]

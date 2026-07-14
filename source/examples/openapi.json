@@ -1,0 +1,22 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Customer API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    { "url": "https://api.example.com" }
+  ],
+  "paths": {
+    "/customers/{customerId}": {
+      "get": {
+        "operationId": "getCustomer",
+        "summary": "Get a customer",
+        "responses": {
+          "200": { "description": "Customer returned" },
+          "404": { "description": "Customer not found" }
+        }
+      }
+    }
+  }
+}
