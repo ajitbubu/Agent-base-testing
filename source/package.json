@@ -4,15 +4,39 @@
   "private": true,
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
-    "dev": "concurrently \"npm run dev -w @aqp/api\" \"npm run dev -w @aqp/worker\" \"npm run dev -w @aqp/web\"",
+    "postinstall": "npm run db:generate -w @aqp/api && node scripts/sync-prisma-client.mjs",
+    "prisma:sync": "node scripts/sync-prisma-client.mjs",
+    "dev": "concurrently \"npm run dev -w @aqp/api\" \"npm run dev -w @aqp/controller\" \"npm run dev -w @aqp/worker\" \"npm run dev -w @aqp/web\"",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present"
+    "lint": "npm run lint --workspaces --if-present",
+    "db:generate": "npm run db:generate -w @aqp/api",
+    "db:migrate": "npm run db:migrate -w @aqp/api",
+    "db:seed": "npm run db:seed -w @aqp/api",
+    "test:integration": "npm run test:integration -w @aqp/api",
+    "test:e2e": "npm run test:e2e -w @aqp/api",
+    "test:queue-recovery": "npm run test:queue-recovery -w @aqp/api"
+    ,"typecheck": "npm run typecheck --workspaces --if-present"
+    ,"test:security": "npm run test:security -w @aqp/api"
+    ,"test:compliance": "npm run test:compliance -w @aqp/api"
+    ,"test:ai": "npm run test:ai -w @aqp/api"
+    ,"test:ai:integration": "npm run test:ai:integration -w @aqp/api"
+    ,"test:domains": "npm run test:domains -w @aqp/api && node --test apps/worker/test/engines.test.js"
+    ,"test:domains:integration": "npm run test:domains:integration -w @aqp/api"
+    ,"test:production": "npm run test:production -w @aqp/api"
+    ,"test:production:integration": "npm run test:production:integration -w @aqp/api"
+    ,"test:multi-region": "npm run test:multi-region -w @aqp/api"
+    ,"test:billing": "npm run test:billing -w @aqp/api"
+    ,"recovery:exercise": "npm run recovery:exercise -w @aqp/api"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "concurrently": "^9.1.2",
+    "postcss": "8.5.10"
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "postcss": "8.5.10"
   }
 }
