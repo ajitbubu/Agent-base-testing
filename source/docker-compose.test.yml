@@ -1,0 +1,31 @@
+# Dedicated, throwaway Postgres + Redis for the integration suite.
+# Runs on distinct host ports (55433 / 6380) so it never shares state with the
+# dev stack in docker-compose.yml (55432 / 6379). This is what makes
+# `npm run test:integration:isolated` deterministic regardless of whether the
+# dev stack (and its registered workers) is running.
+services:
+  postgres-test:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: apitest
+      POSTGRES_PASSWORD: apitest
+      POSTGRES_DB: apitest
+    ports:
+      - "55433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data   # ephemeral: fresh DB whenever the container is recreated
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apitest"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  redis-test:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15

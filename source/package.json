@@ -14,6 +14,7 @@
     "db:migrate": "npm run db:migrate -w @aqp/api",
     "db:seed": "npm run db:seed -w @aqp/api",
     "test:integration": "npm run test:integration -w @aqp/api",
+    "test:integration:isolated": "bash scripts/test-integration.sh",
     "test:e2e": "npm run test:e2e -w @aqp/api",
     "test:queue-recovery": "npm run test:queue-recovery -w @aqp/api"
     ,"typecheck": "npm run typecheck --workspaces --if-present"
