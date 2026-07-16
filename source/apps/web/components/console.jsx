@@ -10,7 +10,9 @@ export function statusVariant(status) {
 }
 
 export function PageMain({ children }) {
-  return <main className="mx-auto w-full max-w-[1500px] p-6 md:p-8">{children}</main>;
+  // AppShell (layout.js) now owns the outer <main> + padding, so PageMain is a
+  // passthrough — pages using it don't nest a second <main> or double the padding.
+  return <>{children}</>;
 }
 
 export function PageHeader({ eyebrow, title, description, action }) {
