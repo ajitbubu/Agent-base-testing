@@ -108,7 +108,7 @@ export default function Home() {
     try {
       const response = await fetch(`${apiUrl}/api/tests/${selectedTest.id}/run`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID(), ...authHeaders },
         body: JSON.stringify({})
       });
       const data = await response.json();
