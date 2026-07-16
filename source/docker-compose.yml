@@ -1,12 +1,12 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: apitest
       POSTGRES_PASSWORD: apitest
       POSTGRES_DB: apitest
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - apitest_postgres:/var/lib/postgresql/data
     healthcheck:
@@ -24,6 +24,60 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  execution-controller:
+    image: node:22-alpine
+    working_dir: /workspace
+    command: npm run start -w @aqp/controller
+    volumes:
+      - .:/workspace
+    environment:
+      DATABASE_URL: postgresql://apitest:apitest@postgres:5432/apitest
+      REDIS_URL: redis://redis:6379
+      CONTROLLER_PORT: 4200
+      CONTROLLER_INTERNAL_TOKEN: local-controller-token-change-me-123456789
+    ports: ["4200:4200"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4200/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    stop_grace_period: 35s
+
+  execution-worker:
+    image: node:22-alpine
+    working_dir: /workspace
+    command: npm run start -w @aqp/worker
+    volumes:
+      - .:/workspace
+    environment:
+      WORKER_PORT: 4100
+      WORKER_ADVERTISED_URL: http://execution-worker:4100
+      EXECUTION_CONTROLLER_URL: http://execution-controller:4200
+      CONTROLLER_INTERNAL_TOKEN: local-controller-token-change-me-123456789
+      WORKER_CAPABILITIES: functional,contract,security,performance
+    ports: ["4100:4100"]
+    depends_on:
+      execution-controller: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4100/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    stop_grace_period: 35s
+
+  queue-dashboard:
+    image: rediscommander/redis-commander:latest
+    profiles: ["dev-tools"]
+    environment:
+      REDIS_HOSTS: local:redis:6379
+      HTTP_USER: local-admin
+      HTTP_PASSWORD: local-only-change-me
+    ports: ["8081:8081"]
+    depends_on: [redis]
 
 volumes:
   apitest_postgres:

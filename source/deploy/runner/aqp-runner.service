@@ -1,0 +1,20 @@
+[Unit]
+Description=API Quality Platform Customer Runner
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=aqp-runner
+Group=aqp-runner
+EnvironmentFile=/etc/aqp-runner/runner.env
+ExecStart=/usr/bin/node /opt/aqp-runner/apps/runner/src/runner.js start
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/aqp-runner
+
+[Install]
+WantedBy=multi-user.target

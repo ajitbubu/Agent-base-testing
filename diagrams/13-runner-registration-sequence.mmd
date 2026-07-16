@@ -1,0 +1,7 @@
+sequenceDiagram
+  Admin->>Control: Create short-lived registration token
+  Runner->>Control: Register outbound with token/capabilities/version
+  Control->>Control: Consume token, persist hashed identity, audit
+  Control-->>Runner: Persistent credential + allowed scopes
+  Runner->>Runner: Encrypt local configuration
+  Runner->>Control: Heartbeat and outbound lease poll

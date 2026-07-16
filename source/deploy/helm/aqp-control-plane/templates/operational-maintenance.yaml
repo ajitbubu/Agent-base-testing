@@ -1,0 +1,33 @@
+{{- if .Values.maintenance.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aqp-operational-maintenance
+spec:
+  schedule: {{ .Values.maintenance.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 120
+      template:
+        metadata: { labels: { app: aqp-operational-maintenance, aqp.io/plane: admin } }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: aqp-api
+          automountServiceAccountToken: false
+          securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: maintenance
+              image: "{{ .Values.image.registry }}/{{ .Values.image.apiRepository }}@{{ .Values.image.digest }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["node", "src/operational-maintenance.js"]
+              env:
+                - { name: NODE_ENV, value: production }
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: {{ .Values.databaseSecretName }}, key: url } }
+              resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { cpu: 250m, memory: 256Mi } }
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+{{- end }}

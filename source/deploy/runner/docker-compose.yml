@@ -1,0 +1,19 @@
+services:
+  aqp-runner:
+    image: ${RUNNER_IMAGE:?Set RUNNER_IMAGE to an immutable digest}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    environment:
+      CONTROL_PLANE_URL: ${CONTROL_PLANE_URL}
+      RUNNER_CONFIG_KEY: ${RUNNER_CONFIG_KEY}
+      EXECUTION_ENVELOPE_SECRET: ${EXECUTION_ENVELOPE_SECRET}
+      WORKER_IMAGE: ${WORKER_IMAGE:?Set WORKER_IMAGE to an immutable digest}
+      RUNNER_CONFIG_PATH: /config/runner-config.enc
+    volumes:
+      - runner_config:/config
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs: [/tmp]
+volumes:
+  runner_config: {}

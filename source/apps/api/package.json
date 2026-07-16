@@ -6,12 +6,47 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "test": "node --test"
+    "build": "prisma generate && node --check src/server.js",
+    "lint": "node --check src/*.js src/**/*.js test/*.js",
+    "test": "node --test test/*.unit.test.js",
+    "test:integration": "node --test --test-concurrency=1 test/*.integration.test.js",
+    "test:e2e": "node --test --test-concurrency=1 test/auth.integration.test.js",
+    "test:queue-recovery": "RUN_DATABASE_INTEGRATION=1 node --test --test-concurrency=1 --test-name-pattern='queue restart|abandoned lease' test/execution.integration.test.js",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "prisma db seed",
+    "auth:dev-token": "node src/dev-token.js",
+    "evidence:verify": "node src/evidence-verify.js",
+    "typecheck": "node --check src/*.js src/**/*.js test/*.js",
+    "test:security": "node --test test/ai.unit.test.js test/compliance.unit.test.js test/isolation.unit.test.js",
+    "test:ai": "node --test test/ai.unit.test.js",
+    "test:ai:integration": "RUN_DATABASE_INTEGRATION=1 node --test --test-concurrency=1 test/ai.integration.test.js",
+    "test:domains": "node --test test/multi-engine.unit.test.js",
+    "test:domains:integration": "RUN_DATABASE_INTEGRATION=1 node --test --test-concurrency=1 test/multi-engine.integration.test.js",
+    "test:compliance": "RUN_DATABASE_INTEGRATION=1 node --test --test-concurrency=1 test/compliance.integration.test.js",
+    "test:production": "node --test test/production.unit.test.js",
+    "test:production:integration": "RUN_DATABASE_INTEGRATION=1 node --test --test-concurrency=1 test/production.integration.test.js",
+    "recovery:exercise": "node src/recovery-exercise.js",
+    "recovery:local-restore": "node src/local-restore-exercise.js",
+    "operations:maintenance": "node src/operational-maintenance.js",
+    "test:multi-region": "node --test --test-name-pattern='regional routing' test/production.unit.test.js",
+    "test:billing": "node --test --test-name-pattern='billing|entitlement|license' test/production.unit.test.js",
+    "test:load-smoke": "node test/load-smoke.js"
   },
   "dependencies": {
     "@aqp/test-schema": "*",
+    "@opentelemetry/api": "^1.9.1",
+    "@prisma/client": "6.19.3",
     "cors": "^2.8.5",
     "express": "^4.21.2",
-    "nanoid": "^5.1.2"
+    "nanoid": "^5.1.2",
+    "redis": "^5.12.1"
+  },
+  "devDependencies": {
+    "prisma": "6.19.3"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
   }
 }

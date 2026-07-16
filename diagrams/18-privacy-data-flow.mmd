@@ -1,0 +1,12 @@
+flowchart LR
+  I[API/test data] --> C[Classification]
+  C --> M[Masking and prohibited-field removal]
+  M --> L[Logs/traces]
+  M --> E[Evidence]
+  M --> A{Tenant AI policy}
+  A -- disabled --> D[Deny external call]
+  A -- allowed --> R[Private/regional model route]
+  R --> O[Approved metadata only]
+  C --> T[Retention evaluation]
+  H[Legal hold] --> T
+%% Milestone 6 AI privacy extension: only minimized, classified, masked context crosses the provider boundary.

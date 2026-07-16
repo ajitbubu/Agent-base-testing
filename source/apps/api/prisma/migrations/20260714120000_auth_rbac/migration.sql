@@ -1,0 +1,23 @@
+CREATE TYPE "OrganizationRole" AS ENUM ('OWNER', 'ADMINISTRATOR', 'AUDITOR');
+CREATE TYPE "ProjectRole" AS ENUM ('ADMINISTRATOR', 'TEST_ARCHITECT', 'TEST_ENGINEER', 'DEVELOPER', 'VIEWER', 'AUDITOR');
+CREATE TYPE "ServiceAccountRole" AS ENUM ('CICD_SERVICE_ACCOUNT');
+
+CREATE TABLE "users" ("id" TEXT NOT NULL, "issuer" TEXT NOT NULL, "subject" TEXT NOT NULL, "email" TEXT, "display_name" TEXT, "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" TIMESTAMP(3) NOT NULL, CONSTRAINT "users_pkey" PRIMARY KEY ("id"));
+CREATE TABLE "organization_memberships" ("organization_id" TEXT NOT NULL, "user_id" TEXT NOT NULL, "role" "OrganizationRole", "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "organization_memberships_pkey" PRIMARY KEY ("organization_id","user_id"));
+CREATE TABLE "project_role_assignments" ("project_id" TEXT NOT NULL, "user_id" TEXT NOT NULL, "role" "ProjectRole" NOT NULL, "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "project_role_assignments_pkey" PRIMARY KEY ("project_id","user_id"));
+CREATE TABLE "service_accounts" ("id" TEXT NOT NULL, "organization_id" TEXT NOT NULL, "project_id" TEXT, "name" TEXT NOT NULL, "role" "ServiceAccountRole" NOT NULL DEFAULT 'CICD_SERVICE_ACCOUNT', "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "service_accounts_pkey" PRIMARY KEY ("id"));
+CREATE TABLE "service_account_tokens" ("id" TEXT NOT NULL, "service_account_id" TEXT NOT NULL, "token_hash" TEXT NOT NULL, "token_prefix" TEXT NOT NULL, "expires_at" TIMESTAMP(3) NOT NULL, "revoked_at" TIMESTAMP(3), "last_used_at" TIMESTAMP(3), "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "created_by_user_id" TEXT, "created_ip" TEXT, "user_agent" TEXT, CONSTRAINT "service_account_tokens_pkey" PRIMARY KEY ("id"));
+CREATE UNIQUE INDEX "users_issuer_subject_key" ON "users"("issuer", "subject");
+CREATE INDEX "organization_memberships_user_id_idx" ON "organization_memberships"("user_id");
+CREATE INDEX "project_role_assignments_user_id_idx" ON "project_role_assignments"("user_id");
+CREATE INDEX "service_accounts_organization_id_idx" ON "service_accounts"("organization_id");
+CREATE UNIQUE INDEX "service_account_tokens_token_hash_key" ON "service_account_tokens"("token_hash");
+CREATE INDEX "service_account_tokens_service_account_id_idx" ON "service_account_tokens"("service_account_id");
+ALTER TABLE "organization_memberships" ADD CONSTRAINT "organization_memberships_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "organization_memberships" ADD CONSTRAINT "organization_memberships_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "project_role_assignments" ADD CONSTRAINT "project_role_assignments_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "project_role_assignments" ADD CONSTRAINT "project_role_assignments_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "service_accounts" ADD CONSTRAINT "service_accounts_organization_id_fkey" FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "service_accounts" ADD CONSTRAINT "service_accounts_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "service_account_tokens" ADD CONSTRAINT "service_account_tokens_service_account_id_fkey" FOREIGN KEY ("service_account_id") REFERENCES "service_accounts"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "service_account_tokens" ADD CONSTRAINT "service_account_tokens_created_by_user_id_fkey" FOREIGN KEY ("created_by_user_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;

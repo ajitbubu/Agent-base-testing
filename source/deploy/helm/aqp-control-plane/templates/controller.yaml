@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aqp-execution-controller
+spec:
+  replicas: {{ .Values.replicas }}
+  selector: { matchLabels: { app: aqp-execution-controller } }
+  template:
+    metadata: { labels: { app: aqp-execution-controller, aqp.io/region: {{ .Values.region.id | quote }} } }
+    spec:
+      serviceAccountName: aqp-controller
+      automountServiceAccountToken: true
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: controller
+          image: "{{ .Values.image.registry }}/{{ .Values.image.controllerRepository }}@{{ .Values.image.digest }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 4200 }]
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: REDIS_URL, value: {{ .Values.redisUrl | quote }} }
+            - { name: AQP_REGION_ID, value: {{ .Values.region.id | quote }} }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.databaseSecretName }}, key: url } }
+            - { name: WORKER_IMAGE_DIGEST, value: {{ .Values.workerImage | quote }} }
+            - name: CONTROLLER_INTERNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Values.controllerInternalSecretName }}, key: token } }
+            - name: EXECUTION_ENVELOPE_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.envelopeSecretName }}, key: secret } }
+          readinessProbe: { httpGet: { path: /health/ready, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /health/live, port: http }, periodSeconds: 10 }
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: aqp-execution-controller, labels: { app: aqp-execution-controller } }
+spec:
+  selector: { app: aqp-execution-controller }
+  ports: [{ name: http, port: 4200, targetPort: http }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: aqp-execution-controller }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: aqp-execution-controller } }
+{{- if .Values.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: { name: aqp-execution-controller }
+spec:
+  selector: { matchLabels: { app: aqp-execution-controller } }
+  endpoints: [{ port: http, path: /metrics }]
+{{- end }}

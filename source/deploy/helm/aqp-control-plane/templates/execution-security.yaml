@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.executionNamespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aqp-execution
+  namespace: {{ .Values.executionNamespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aqp-controller
+automountServiceAccountToken: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aqp-api
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aqp-execution-controller
+  namespace: {{ .Values.executionNamespace }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aqp-execution-controller
+  namespace: {{ .Values.executionNamespace }}
+subjects:
+  - kind: ServiceAccount
+    name: aqp-controller
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aqp-execution-controller
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: execution-default-deny
+  namespace: {{ .Values.executionNamespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: aqp-execution-quota
+  namespace: {{ .Values.executionNamespace }}
+spec:
+  hard:
+    count/jobs.batch: {{ .Values.executionQuota.jobs | quote }}
+    pods: {{ .Values.executionQuota.pods | quote }}
+    requests.cpu: {{ .Values.executionQuota.cpuRequests | quote }}
+    limits.cpu: {{ .Values.executionQuota.cpuLimits | quote }}
+    requests.memory: {{ .Values.executionQuota.memoryRequests }}
+    limits.memory: {{ .Values.executionQuota.memoryLimits }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: aqp-execution-limits
+  namespace: {{ .Values.executionNamespace }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 100m, memory: 128Mi }
+      default: { cpu: "1", memory: 512Mi, ephemeral-storage: 1Gi }

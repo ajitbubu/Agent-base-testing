@@ -1,0 +1,72 @@
+image:
+  registry: ghcr.io/example
+  controllerRepository: aqp-controller
+  apiRepository: aqp-api
+  webRepository: aqp-web
+  digest: "sha256:replace-with-signed-image-digest"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+replicas: 2
+region:
+  id: local
+  role: active
+  home: true
+  dataResidencyZone: local
+api:
+  replicas: 3
+  port: 4000
+web:
+  replicas: 3
+  port: 3000
+adminApi:
+  replicas: 2
+  port: 4000
+autoscaling:
+  enabled: true
+  api: { minReplicas: 3, maxReplicas: 20, cpuTarget: 65, memoryTarget: 75, requestRateTarget: "100", latencyTargetMs: "250" }
+  web: { minReplicas: 3, maxReplicas: 20, cpuTarget: 65, requestRateTarget: "150" }
+  adminApi: { minReplicas: 2, maxReplicas: 6, cpuTarget: 60, memoryTarget: 70 }
+  controller: { minReplicas: 2, maxReplicas: 12, cpuTarget: 60, backlogTarget: "50", queueAgeTargetSeconds: "30", concurrencyTarget: "20" }
+ingress:
+  enabled: false
+  className: nginx
+  host: aqp.example.invalid
+  tlsSecretName: aqp-public-tls
+  annotations:
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
+    nginx.ingress.kubernetes.io/proxy-body-size: "2m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  adminEnabled: false
+maintenance:
+  enabled: true
+  schedule: "*/1 * * * *"
+topologySpread:
+  enabled: true
+  topologyKey: topology.kubernetes.io/zone
+oidcSecretName: aqp-oidc
+licensePublicKeySecretName: aqp-license-verification
+executionNamespace: aqp-executions
+workerImage: ghcr.io/example/aqp-worker@sha256:replace-with-signed-image-digest
+controllerInternalSecretName: aqp-controller-auth
+envelopeSecretName: aqp-execution-envelope
+auditSigningSecretName: aqp-audit-signing
+evidenceSigningSecretName: aqp-evidence-signing
+databaseSecretName: aqp-database
+redisUrl: redis://aqp-redis:6379
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { cpu: 1000m, memory: 512Mi }
+executionQuota:
+  jobs: "100"
+  pods: "100"
+  cpuRequests: "20"
+  cpuLimits: "100"
+  memoryRequests: 20Gi
+  memoryLimits: 100Gi
+vaultCsi:
+  enabled: false
+cloudSecretManager:
+  enabled: false
+serviceMonitor:
+  enabled: false

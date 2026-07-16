@@ -1,0 +1,19 @@
+sequenceDiagram
+  participant U as Authenticated user
+  participant API as Control plane
+  participant G as AI gateway
+  participant DB as PostgreSQL
+  participant P as Approved provider
+  U->>API: AI request
+  API->>API: RBAC + tenant ownership
+  API->>G: Trusted tenant context + use case
+  G->>DB: Effective policy, prompt, quota, route
+  G->>G: Minimize, mask, classify, injection scan
+  alt denied
+    G-->>API: Fail closed
+  else allowed
+    G->>P: Structured prompt, no secrets
+    P-->>G: Structured output + usage
+    G->>DB: Hashes, route, usage, audit metadata
+    G-->>API: Candidate output
+  end

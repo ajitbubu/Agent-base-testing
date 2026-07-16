@@ -1,0 +1,13 @@
+flowchart LR
+  A[Security action] --> M[Central masking]
+  M --> H[Canonical event hash]
+  P[Previous hash] --> H
+  H --> DB[(Append-only audit event)]
+  DB --> B[Batch root and count]
+  B --> K[Signing key]
+  B --> W[Object-lock archive]
+  DB --> V[Periodic verification]
+  W --> V
+  V --> AL[Integrity alert]
+  DB --> E[Evidence manifest]
+  E --> D[Bundle digest/signature]

@@ -1,0 +1,26 @@
+services:
+  redis-passive:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6380:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 10 }
+  controller-passive:
+    image: node:22-alpine
+    working_dir: /workspace
+    command: npm run start -w @aqp/controller
+    volumes: [".:/workspace"]
+    environment:
+      DATABASE_URL: postgresql://apitest:apitest@postgres:5432/apitest
+      REDIS_URL: redis://redis-passive:6379
+      CONTROLLER_PORT: 4220
+      AQP_REGION_ID: local-passive
+      AQP_REGION_ROLE: passive
+      CONTROLLER_INTERNAL_TOKEN: local-passive-controller-token-change-me
+    ports: ["4220:4220"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-passive: { condition: service_healthy }
+    profiles: ["multi-region-simulation"]
+
+# This compose file simulates regional controller/queue separation only. It does
+# not claim to reproduce managed PostgreSQL or object-storage replication.

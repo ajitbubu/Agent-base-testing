@@ -1,0 +1,13 @@
+flowchart LR
+  U[Users and CI] --> T[Health-aware traffic manager]
+  T --> A[Active regional tenant API]
+  T --> AD[Restricted admin API]
+  A --> P[(PostgreSQL primary)]
+  A --> Q[Regional Redis queue]
+  A --> W[Regional workers and runners]
+  P --> R[(Passive-region replica)]
+  A --> O[Regional object storage]
+  O --> OR[Replicated object storage]
+  T -. authorized failover .-> B[Passive regional API]
+  B --> R
+  B --> OR

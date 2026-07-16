@@ -1,0 +1,2931 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id                        String                     @id
+  name                      String
+  createdAt                 DateTime                   @default(now()) @map("created_at")
+  updatedAt                 DateTime                   @updatedAt @map("updated_at")
+  projects                  Project[]
+  memberships               OrganizationMembership[]
+  serviceAccounts           ServiceAccount[]
+  testRuns                  TestRun[]
+  executionPools            ExecutionPool[]
+  runners                   RunnerInstance[]
+  runnerRegistrations       RunnerRegistration[]
+  networkPolicyProfiles     NetworkPolicyProfile[]
+  executionResourceProfiles ExecutionResourceProfile[]
+  auditEvents               AuditEvent[]
+
+  @@map("organizations")
+}
+
+model Project {
+  id                    String                    @id
+  organizationId        String                    @map("organization_id")
+  name                  String
+  description           String?
+  createdAt             DateTime                  @default(now()) @map("created_at")
+  updatedAt             DateTime                  @updatedAt @map("updated_at")
+  organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  apiDefinitions        ApiDefinition[]
+  testCases             TestCase[]
+  testRuns              TestRun[]
+  roleAssignments       ProjectRoleAssignment[]
+  serviceAccounts       ServiceAccount[]
+  poolAssignments       ExecutionPoolAssignment[]
+  runners               RunnerInstance[]
+  networkPolicyProfiles NetworkPolicyProfile[]
+
+  @@index([organizationId])
+  @@map("projects")
+}
+
+model User {
+  id                   String                   @id
+  issuer               String
+  subject              String
+  email                String?
+  displayName          String?                  @map("display_name")
+  createdAt            DateTime                 @default(now()) @map("created_at")
+  updatedAt            DateTime                 @updatedAt @map("updated_at")
+  memberships          OrganizationMembership[]
+  projectRoles         ProjectRoleAssignment[]
+  createdServiceTokens ServiceAccountToken[]    @relation("TokenCreator")
+  initiatedRuns        TestRun[]                @relation("RunInitiatingUser")
+  runnerRegistrations  RunnerRegistration[]
+  auditEvents          AuditEvent[]
+
+  @@unique([issuer, subject])
+  @@map("users")
+}
+
+model OrganizationMembership {
+  organizationId String            @map("organization_id")
+  userId         String            @map("user_id")
+  role           OrganizationRole?
+  createdAt      DateTime          @default(now()) @map("created_at")
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId])
+  @@index([userId])
+  @@map("organization_memberships")
+}
+
+model ProjectRoleAssignment {
+  projectId String      @map("project_id")
+  userId    String      @map("user_id")
+  role      ProjectRole
+  createdAt DateTime    @default(now()) @map("created_at")
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
+  @@map("project_role_assignments")
+}
+
+model ServiceAccount {
+  id             String                @id
+  organizationId String                @map("organization_id")
+  projectId      String?               @map("project_id")
+  name           String
+  role           ServiceAccountRole    @default(CICD_SERVICE_ACCOUNT)
+  createdAt      DateTime              @default(now()) @map("created_at")
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project?              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tokens         ServiceAccountToken[]
+  initiatedRuns  TestRun[]             @relation("RunInitiatingServiceAccount")
+
+  @@index([organizationId])
+  @@map("service_accounts")
+}
+
+model ServiceAccountToken {
+  id               String         @id
+  serviceAccountId String         @map("service_account_id")
+  tokenHash        String         @unique @map("token_hash")
+  tokenPrefix      String         @map("token_prefix")
+  expiresAt        DateTime       @map("expires_at")
+  revokedAt        DateTime?      @map("revoked_at")
+  lastUsedAt       DateTime?      @map("last_used_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  createdByUserId  String?        @map("created_by_user_id")
+  createdIp        String?        @map("created_ip")
+  userAgent        String?        @map("user_agent")
+  serviceAccount   ServiceAccount @relation(fields: [serviceAccountId], references: [id], onDelete: Cascade)
+  createdBy        User?          @relation("TokenCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([serviceAccountId])
+  @@map("service_account_tokens")
+}
+
+model ApiDefinition {
+  id                   String   @id
+  projectId            String   @map("project_id")
+  name                 String
+  specificationVersion String   @map("specification_version")
+  document             Json
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+  project              Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("api_definitions")
+}
+
+model TestCase {
+  id        String        @id
+  projectId String        @map("project_id")
+  name      String
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versions  TestVersion[]
+  testRuns  TestRun[]
+
+  @@index([projectId])
+  @@map("test_cases")
+}
+
+model TestVersion {
+  id         String    @id
+  testCaseId String    @map("test_case_id")
+  version    Int
+  definition Json
+  createdAt  DateTime  @default(now()) @map("created_at")
+  testCase   TestCase  @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+  testRuns   TestRun[]
+
+  @@unique([testCaseId, version])
+  @@index([testCaseId, createdAt])
+  @@map("test_versions")
+}
+
+model TestRun {
+  id                          String              @id
+  organizationId              String              @map("organization_id")
+  projectId                   String              @map("project_id")
+  testCaseId                  String              @map("test_case_id")
+  testVersionId               String              @map("test_version_id")
+  status                      ExecutionStatus
+  executionType               ExecutionType       @default(FUNCTIONAL) @map("execution_type")
+  engineId                    String?             @map("engine_id")
+  engineVersion               String?             @map("engine_version")
+  protocol                    String?
+  executionRegion             String?             @map("execution_region")
+  idempotencyKey              String?             @map("idempotency_key")
+  initiatedByUserId           String?             @map("initiated_by_user_id")
+  initiatedByServiceAccountId String?             @map("initiated_by_service_account_id")
+  cancelRequestedAt           DateTime?           @map("cancel_requested_at")
+  timeoutAt                   DateTime?           @map("timeout_at")
+  snapshot                    Json                @map("immutable_snapshot")
+  variables                   Json                @default("{}")
+  result                      Json?
+  error                       String?
+  startedAt                   DateTime?           @map("started_at")
+  completedAt                 DateTime?           @map("completed_at")
+  createdAt                   DateTime            @default(now()) @map("created_at")
+  project                     Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  organization                Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  testCase                    TestCase            @relation(fields: [testCaseId], references: [id], onDelete: Restrict)
+  testVersion                 TestVersion         @relation(fields: [testVersionId], references: [id], onDelete: Restrict)
+  initiatedByUser             User?               @relation("RunInitiatingUser", fields: [initiatedByUserId], references: [id], onDelete: SetNull)
+  initiatedByServiceAccount   ServiceAccount?     @relation("RunInitiatingServiceAccount", fields: [initiatedByServiceAccountId], references: [id], onDelete: SetNull)
+  executionSnapshot           ExecutionSnapshot?
+  job                         ExecutionJob?
+  events                      ExecutionEvent[]
+  attempts                    ExecutionAttempt[]
+  deadLetter                  DeadLetterJob?
+  artifacts                   ExecutionArtifact[]
+  poolId                      String?             @map("pool_id")
+  executionPool               ExecutionPool?      @relation(fields: [poolId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([organizationId, status, createdAt])
+  @@map("test_runs")
+}
+
+model ExecutionPool {
+  id                   String                    @id
+  organizationId       String?                   @map("organization_id")
+  name                 String
+  type                 ExecutionPoolType
+  provider             ExecutionProviderType
+  capabilities         ExecutionType[]
+  namespace            String
+  restrictedNetwork    Boolean                   @default(true) @map("restricted_network")
+  enabled              Boolean                   @default(true)
+  createdAt            DateTime                  @default(now()) @map("created_at")
+  updatedAt            DateTime                  @updatedAt @map("updated_at")
+  organization         Organization?             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignments          ExecutionPoolAssignment[]
+  runners              RunnerInstance[]
+  runs                 TestRun[]
+  networkPolicyProfile NetworkPolicyProfile?
+  resourceProfile      ExecutionResourceProfile?
+
+  @@index([organizationId, enabled])
+  @@map("execution_pools")
+}
+
+model ExecutionPoolAssignment {
+  id             String        @id
+  poolId         String        @map("pool_id")
+  organizationId String        @map("organization_id")
+  projectId      String?       @map("project_id")
+  priority       Int           @default(0)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  pool           ExecutionPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  project        Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([poolId, organizationId, projectId])
+  @@index([organizationId, projectId, priority(sort: Desc)])
+  @@map("execution_pool_assignments")
+}
+
+model RunnerInstance {
+  id                   String                 @id
+  organizationId       String                 @map("organization_id")
+  projectId            String?                @map("project_id")
+  poolId               String?                @map("pool_id")
+  name                 String
+  status               RunnerStatus           @default(ONLINE)
+  version              String
+  minCompatibleVersion String                 @default("1.0.0") @map("min_compatible_version")
+  maxConcurrency       Int                    @default(1) @map("max_concurrency")
+  activeJobs           Int                    @default(0) @map("active_jobs")
+  autoUpdate           Boolean                @default(false) @map("auto_update")
+  installationType     RunnerInstallationType @map("installation_type")
+  lastHeartbeatAt      DateTime               @default(now()) @map("last_heartbeat_at")
+  revokedAt            DateTime?              @map("revoked_at")
+  createdAt            DateTime               @default(now()) @map("created_at")
+  updatedAt            DateTime               @updatedAt @map("updated_at")
+  organization         Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project              Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  pool                 ExecutionPool?         @relation(fields: [poolId], references: [id], onDelete: SetNull)
+  credentials          RunnerCredential[]
+  capabilities         RunnerCapability[]
+  scopes               RunnerScope[]
+  versions             RunnerVersion[]
+  auditEvents          AuditEvent[]
+
+  @@index([organizationId, status])
+  @@index([poolId, status, lastHeartbeatAt])
+  @@map("runner_instances")
+}
+
+model AuditEvent {
+  id                 BigInt          @id @default(autoincrement())
+  organizationId     String          @map("organization_id")
+  projectId          String?         @map("project_id")
+  actorUserId        String?         @map("actor_user_id")
+  actorRunnerId      String?         @map("actor_runner_id")
+  actorType          String          @default("user") @map("actor_type")
+  actorRole          String?         @map("actor_role")
+  category           String          @default("SYSTEM")
+  action             String
+  resourceType       String          @map("resource_type")
+  resourceId         String          @map("resource_id")
+  sourceIp           String?         @map("source_ip")
+  requestId          String?         @map("request_id")
+  correlationId      String?         @map("correlation_id")
+  result             String          @default("SUCCESS")
+  reason             String?
+  policyDecision     String?         @map("policy_decision")
+  previousValueHash  String?         @map("previous_value_hash")
+  newValueHash       String?         @map("new_value_hash")
+  metadata           Json            @default("{}")
+  precedingEventHash String?         @map("preceding_event_hash")
+  integrityHash      String?         @map("integrity_hash")
+  batchId            String?         @map("batch_id")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  organization       Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actorUser          User?           @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorRunner        RunnerInstance? @relation(fields: [actorRunnerId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, projectId, category, createdAt(sort: Desc)])
+  @@index([batchId])
+  @@map("audit_events")
+}
+
+model SecretProviderConfig {
+  id                  String   @id
+  organizationId      String   @map("organization_id")
+  name                String
+  provider            String
+  endpoint            String?
+  region              String?
+  credentialReference String?  @map("credential_reference")
+  metadata            Json     @default("{}")
+  enabled             Boolean  @default(true)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, enabled])
+  @@map("secret_provider_configs")
+}
+
+model SecretReference {
+  id                     String    @id
+  organizationId         String    @map("organization_id")
+  projectId              String?   @map("project_id")
+  providerConfigId       String?   @map("provider_config_id")
+  name                   String
+  referenceUri           String    @map("reference_uri")
+  description            String?
+  status                 String    @default("ACTIVE")
+  classification         String    @default("SECRET_REFERENCE")
+  ownerUserId            String?   @map("owner_user_id")
+  expiresAt              DateTime? @map("expires_at")
+  rotationDueAt          DateTime? @map("rotation_due_at")
+  lastRotatedAt          DateTime? @map("last_rotated_at")
+  disabledAt             DateTime? @map("disabled_at")
+  revokedAt              DateTime? @map("revoked_at")
+  allowedServiceAccounts Json      @default("[]") @map("allowed_service_accounts")
+  dependencies           Json      @default("[]")
+  metadata               Json      @default("{}")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, referenceUri])
+  @@index([organizationId, projectId, status])
+  @@index([expiresAt, rotationDueAt])
+  @@map("secret_references")
+}
+
+model SecretAccessEvent {
+  id                BigInt   @id @default(autoincrement())
+  organizationId    String   @map("organization_id")
+  projectId         String?  @map("project_id")
+  secretReferenceId String   @map("secret_reference_id")
+  runId             String?  @map("run_id")
+  actorType         String   @map("actor_type")
+  actorId           String   @map("actor_id")
+  purpose           String
+  result            String
+  providerRequestId String?  @map("provider_request_id")
+  sourceIp          String?  @map("source_ip")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, secretReferenceId, createdAt(sort: Desc)])
+  @@index([runId])
+  @@map("secret_access_events")
+}
+
+model SecretRotationJob {
+  id                String    @id
+  organizationId    String    @map("organization_id")
+  secretReferenceId String    @map("secret_reference_id")
+  status            String    @default("PENDING")
+  requestedBy       String    @map("requested_by")
+  providerVersion   String?   @map("provider_version")
+  error             String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  completedAt       DateTime? @map("completed_at")
+
+  @@index([organizationId, status, createdAt])
+  @@map("secret_rotation_jobs")
+}
+
+model AuditBatch {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  firstEventId   BigInt   @map("first_event_id")
+  lastEventId    BigInt   @map("last_event_id")
+  eventCount     Int      @map("event_count")
+  rootHash       String   @map("root_hash")
+  signature      String?
+  signingKeyId   String?  @map("signing_key_id")
+  sealedAt       DateTime @default(now()) @map("sealed_at")
+  archiveUri     String?  @map("archive_uri")
+
+  @@index([organizationId, sealedAt(sort: Desc)])
+  @@map("audit_batches")
+}
+
+model AuditIntegrityCheck {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  status         String
+  firstEventId   BigInt?  @map("first_event_id")
+  lastEventId    BigInt?  @map("last_event_id")
+  eventsChecked  Int      @default(0) @map("events_checked")
+  failureEventId BigInt?  @map("failure_event_id")
+  details        Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("audit_integrity_checks")
+}
+
+model EvidenceBundle {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  projectId      String    @map("project_id")
+  runId          String    @map("run_id")
+  status         String    @default("READY")
+  formatVersion  String    @default("1.0") @map("format_version")
+  manifest       Json
+  bundleDigest   String    @map("bundle_digest")
+  signature      String?
+  signingKeyId   String?   @map("signing_key_id")
+  generatedBy    String    @map("generated_by")
+  generatedAt    DateTime  @default(now()) @map("generated_at")
+  verifiedAt     DateTime? @map("verified_at")
+
+  @@unique([organizationId, runId])
+  @@index([organizationId, projectId, generatedAt(sort: Desc)])
+  @@map("evidence_bundles")
+}
+
+model EvidenceArtifact {
+  id             String   @id
+  bundleId       String   @map("bundle_id")
+  organizationId String   @map("organization_id")
+  name           String
+  mediaType      String   @map("media_type")
+  storageUri     String?  @map("storage_uri")
+  content        Json?
+  sizeBytes      BigInt   @map("size_bytes")
+  classification String   @default("CONFIDENTIAL")
+  masked         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, bundleId])
+  @@map("evidence_artifacts")
+}
+
+model ArtifactHash {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  artifactId     String   @map("artifact_id")
+  algorithm      String   @default("sha256")
+  digest         String
+  signature      String?
+  signingKeyId   String?  @map("signing_key_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([artifactId, algorithm])
+  @@index([organizationId])
+  @@map("artifact_hashes")
+}
+
+model RetentionPolicy {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String?  @map("project_id")
+  name           String
+  resourceType   String   @map("resource_type")
+  classification String?
+  retainDays     Int      @map("retain_days")
+  action         String   @default("DELETE")
+  priority       Int      @default(0)
+  enabled        Boolean  @default(true)
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, resourceType, enabled, priority(sort: Desc)])
+  @@map("retention_policies")
+}
+
+model RetentionAssignment {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  policyId       String   @map("policy_id")
+  resourceType   String   @map("resource_type")
+  resourceId     String   @map("resource_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, resourceType, resourceId])
+  @@index([policyId])
+  @@map("retention_assignments")
+}
+
+model RetentionJob {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  policyId       String?   @map("policy_id")
+  resourceType   String    @map("resource_type")
+  resourceId     String    @map("resource_id")
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  scheduledAt    DateTime  @map("scheduled_at")
+  completedAt    DateTime? @map("completed_at")
+  error          String?
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, status, scheduledAt])
+  @@map("retention_jobs")
+}
+
+model LegalHold {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  projectId      String?   @map("project_id")
+  name           String
+  reason         String
+  scope          Json
+  status         String    @default("ACTIVE")
+  createdBy      String    @map("created_by")
+  releasedBy     String?   @map("released_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  releasedAt     DateTime? @map("released_at")
+
+  @@index([organizationId, status])
+  @@map("legal_holds")
+}
+
+model PreservationRequest {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  legalHoldId    String   @map("legal_hold_id")
+  resourceType   String   @map("resource_type")
+  resourceId     String   @map("resource_id")
+  status         String   @default("PRESERVED")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, legalHoldId, resourceType, resourceId])
+  @@map("preservation_requests")
+}
+
+model DeletionCertificate {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  jobId          String   @map("job_id")
+  resourceType   String   @map("resource_type")
+  resourceIdHash String   @map("resource_id_hash")
+  method         String
+  result         String
+  manifest       Json
+  digest         String
+  signedAt       DateTime @default(now()) @map("signed_at")
+
+  @@index([organizationId, signedAt(sort: Desc)])
+  @@map("deletion_certificates")
+}
+
+model DataClassification {
+  id             String  @id
+  organizationId String? @map("organization_id")
+  name           String
+  level          Int
+  description    String
+  handlingPolicy Json    @default("{}") @map("handling_policy")
+
+  @@unique([organizationId, name])
+  @@map("data_classifications")
+}
+
+model ResourceClassification {
+  id               String   @id
+  organizationId   String   @map("organization_id")
+  projectId        String?  @map("project_id")
+  classificationId String   @map("classification_id")
+  resourceType     String   @map("resource_type")
+  resourceId       String   @map("resource_id")
+  fieldPath        String?  @map("field_path")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, resourceType, resourceId])
+  @@map("resource_classifications")
+}
+
+model ComplianceFramework {
+  id          String  @id
+  name        String  @unique
+  version     String
+  description String
+  disclaimer  String
+  enabled     Boolean @default(true)
+
+  @@map("compliance_frameworks")
+}
+
+model ComplianceControl {
+  id          String @id
+  frameworkId String @map("framework_id")
+  externalId  String @map("external_id")
+  title       String
+  description String
+
+  @@unique([frameworkId, externalId])
+  @@index([frameworkId])
+  @@map("compliance_controls")
+}
+
+model ControlMapping {
+  id             String @id
+  controlId      String @map("control_id")
+  capability     String
+  evidenceType   String @map("evidence_type")
+  implementation String
+  status         String @default("SUPPORTED")
+
+  @@index([controlId])
+  @@map("control_mappings")
+}
+
+model ComplianceReport {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String?  @map("project_id")
+  frameworkId    String   @map("framework_id")
+  reportType     String   @map("report_type")
+  periodStart    DateTime @map("period_start")
+  periodEnd      DateTime @map("period_end")
+  status         String   @default("COMPLETE")
+  content        Json
+  evidenceRefs   Json     @default("[]") @map("evidence_refs")
+  generatedBy    String   @map("generated_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, frameworkId, createdAt(sort: Desc)])
+  @@map("compliance_reports")
+}
+
+model PrivacyTestTemplate {
+  id          String @id
+  key         String @unique
+  name        String
+  description String
+  definition  Json
+  disclaimer  String
+
+  @@map("privacy_test_templates")
+}
+
+model AiProviderConfig {
+  id                  String    @id
+  organizationId      String?   @map("organization_id")
+  name                String
+  type                String
+  endpoint            String?
+  credentialReference String?   @map("credential_reference")
+  region              String?
+  enabled             Boolean   @default(false)
+  priority            Int       @default(0)
+  configuration       Json      @default("{}")
+  circuitState        String    @default("CLOSED") @map("circuit_state")
+  failureCount        Int       @default(0) @map("failure_count")
+  circuitOpenedAt     DateTime? @map("circuit_opened_at")
+  lastHealthStatus    String?   @map("last_health_status")
+  lastHealthAt        DateTime? @map("last_health_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@index([organizationId, enabled, priority(sort: Desc)])
+  @@map("ai_provider_configs")
+}
+
+model AiModelConfig {
+  id                   String   @id
+  providerId           String   @map("provider_id")
+  organizationId       String?  @map("organization_id")
+  model                String
+  displayName          String   @map("display_name")
+  capabilities         String[]
+  contextWindow        Int      @map("context_window")
+  maxOutputTokens      Int      @map("max_output_tokens")
+  inputCostPerMillion  Decimal  @default(0) @map("input_cost_per_million") @db.Decimal(12, 6)
+  outputCostPerMillion Decimal  @default(0) @map("output_cost_per_million") @db.Decimal(12, 6)
+  regions              String[]
+  privateModel         Boolean  @default(false) @map("private_model")
+  enabled              Boolean  @default(false)
+  metadata             Json     @default("{}")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@unique([providerId, model, organizationId])
+  @@index([organizationId, enabled])
+  @@map("ai_model_configs")
+}
+
+model AiPolicy {
+  id                           String   @id
+  organizationId               String   @map("organization_id")
+  projectId                    String?  @map("project_id")
+  name                         String
+  externalAiEnabled            Boolean  @default(false) @map("external_ai_enabled")
+  approvedProviders            String[] @map("approved_providers")
+  approvedModels               String[] @map("approved_models")
+  requiredRegions              String[] @map("required_regions")
+  maxPromptTokens              Int      @default(4096) @map("max_prompt_tokens")
+  maxCompletionTokens          Int      @default(1024) @map("max_completion_tokens")
+  dailyTokenQuota              Int      @default(0) @map("daily_token_quota")
+  monthlyTokenQuota            Int      @default(0) @map("monthly_token_quota")
+  perUserDailyTokenQuota       Int      @default(0) @map("per_user_daily_token_quota")
+  perProjectDailyTokenQuota    Int      @default(0) @map("per_project_daily_token_quota")
+  allowedClassifications       String[] @map("allowed_classifications")
+  promptRetentionDays          Int      @default(0) @map("prompt_retention_days")
+  responseRetentionDays        Int      @default(0) @map("response_retention_days")
+  privateModelOnly             Boolean  @default(false) @map("private_model_only")
+  humanApprovalRequired        Boolean  @default(true) @map("human_approval_required")
+  automaticExecutionProhibited Boolean  @default(true) @map("automatic_execution_prohibited")
+  dailyCostCeiling             Decimal  @default(0) @map("daily_cost_ceiling") @db.Decimal(12, 4)
+  monthlyCostCeiling           Decimal  @default(0) @map("monthly_cost_ceiling") @db.Decimal(12, 4)
+  costWarningThreshold         Decimal  @default(0.8) @map("cost_warning_threshold") @db.Decimal(5, 4)
+  fallbackAllowed              Boolean  @default(false) @map("fallback_allowed")
+  enabled                      Boolean  @default(true)
+  createdAt                    DateTime @default(now()) @map("created_at")
+  updatedAt                    DateTime @updatedAt @map("updated_at")
+
+  @@unique([organizationId, projectId])
+  @@index([organizationId, enabled])
+  @@map("ai_policies")
+}
+
+model AiPromptTemplate {
+  id          String   @id
+  key         String   @unique
+  intendedUse String   @map("intended_use")
+  owner       String
+  description String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_prompt_templates")
+}
+
+model AiPromptVersion {
+  id                    String   @id
+  templateId            String   @map("template_id")
+  version               Int
+  systemTemplate        String   @map("system_template")
+  userTemplate          String   @map("user_template")
+  requiredInputSchema   Json     @map("required_input_schema")
+  expectedOutputSchema  Json     @map("expected_output_schema")
+  providerCompatibility String[] @map("provider_compatibility")
+  safetyPolicy          Json     @map("safety_policy")
+  evaluationStatus      String   @default("DRAFT") @map("evaluation_status")
+  changeSummary         String   @map("change_summary")
+  active                Boolean  @default(false)
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  @@unique([templateId, version])
+  @@index([templateId, active])
+  @@map("ai_prompt_versions")
+}
+
+model AiRequest {
+  id                    String    @id
+  organizationId        String    @map("organization_id")
+  projectId             String?   @map("project_id")
+  actorType             String    @map("actor_type")
+  actorId               String    @map("actor_id")
+  useCase               String    @map("use_case")
+  providerId            String?   @map("provider_id")
+  modelId               String?   @map("model_id")
+  promptTemplateId      String?   @map("prompt_template_id")
+  promptVersionId       String?   @map("prompt_version_id")
+  promptHash            String    @map("prompt_hash")
+  status                String
+  classificationSummary Json      @default("{}") @map("classification_summary")
+  redactionStats        Json      @default("{}") @map("redaction_stats")
+  policyDecision        String    @map("policy_decision")
+  estimatedInputTokens  Int       @default(0) @map("estimated_input_tokens")
+  estimatedOutputTokens Int       @default(0) @map("estimated_output_tokens")
+  estimatedCost         Decimal   @default(0) @map("estimated_cost") @db.Decimal(12, 6)
+  retryCount            Int       @default(0) @map("retry_count")
+  fallbackUsed          Boolean   @default(false) @map("fallback_used")
+  errorCode             String?   @map("error_code")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  completedAt           DateTime? @map("completed_at")
+
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@index([organizationId, status, createdAt])
+  @@map("ai_requests")
+}
+
+model AiResponse {
+  id               String   @id
+  requestId        String   @unique @map("request_id")
+  organizationId   String   @map("organization_id")
+  content          Json?
+  textContent      String?  @map("text_content")
+  responseHash     String   @map("response_hash")
+  modelVersion     String?  @map("model_version")
+  inputTokens      Int      @default(0) @map("input_tokens")
+  outputTokens     Int      @default(0) @map("output_tokens")
+  latencyMs        Int      @map("latency_ms")
+  actualCost       Decimal  @default(0) @map("actual_cost") @db.Decimal(12, 6)
+  validationStatus String   @map("validation_status")
+  safetyFindings   Json     @default("[]") @map("safety_findings")
+  retained         Boolean  @default(false)
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("ai_responses")
+}
+
+model AiUsageRecord {
+  id             BigInt   @id @default(autoincrement())
+  organizationId String   @map("organization_id")
+  projectId      String?  @map("project_id")
+  actorId        String   @map("actor_id")
+  requestId      String   @map("request_id")
+  providerId     String   @map("provider_id")
+  modelId        String   @map("model_id")
+  useCase        String   @map("use_case")
+  inputTokens    Int      @map("input_tokens")
+  outputTokens   Int      @map("output_tokens")
+  estimatedCost  Decimal  @map("estimated_cost") @db.Decimal(12, 6)
+  actualCost     Decimal  @map("actual_cost") @db.Decimal(12, 6)
+  region         String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, projectId, createdAt])
+  @@index([organizationId, actorId, createdAt])
+  @@map("ai_usage_records")
+}
+
+model AiGenerationJob {
+  id                String    @id
+  organizationId    String    @map("organization_id")
+  projectId         String    @map("project_id")
+  requestedBy       String    @map("requested_by")
+  sourceType        String    @map("source_type")
+  sourceId          String?   @map("source_id")
+  idempotencyKey    String?   @map("idempotency_key")
+  useCase           String    @default("test_generation") @map("use_case")
+  input             Json
+  status            String    @default("QUEUED")
+  progress          Int       @default(0)
+  requestId         String?   @map("request_id")
+  error             String?
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  startedAt         DateTime? @map("started_at")
+  completedAt       DateTime? @map("completed_at")
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, projectId, status, createdAt])
+  @@map("ai_generation_jobs")
+}
+
+model AiGeneratedTest {
+  id              String   @id
+  organizationId  String   @map("organization_id")
+  projectId       String   @map("project_id")
+  generationId    String   @map("generation_id")
+  status          String   @default("DRAFT")
+  currentVersion  Int      @default(1) @map("current_version")
+  confidenceScore Decimal  @map("confidence_score") @db.Decimal(5, 4)
+  riskLevel       String   @map("risk_level")
+  riskIndicators  Json     @default("[]") @map("risk_indicators")
+  rationale       String
+  publishedTestId String?  @map("published_test_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, status, createdAt])
+  @@index([generationId])
+  @@map("ai_generated_tests")
+}
+
+model AiGeneratedTestVersion {
+  id              String   @id
+  generatedTestId String   @map("generated_test_id")
+  version         Int
+  testDefinition  Json     @map("test_definition")
+  sourceSnapshot  Json     @map("source_snapshot")
+  changeSummary   String?  @map("change_summary")
+  createdBy       String   @map("created_by")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([generatedTestId, version])
+  @@index([generatedTestId, createdAt])
+  @@map("ai_generated_test_versions")
+}
+
+model AiReviewRecord {
+  id               String   @id
+  organizationId   String   @map("organization_id")
+  projectId        String   @map("project_id")
+  generatedTestId  String   @map("generated_test_id")
+  reviewerId       String   @map("reviewer_id")
+  action           String
+  comments         String?
+  rejectionReason  String?  @map("rejection_reason")
+  fromVersion      Int?     @map("from_version")
+  toVersion        Int?     @map("to_version")
+  elevatedApproval Boolean  @default(false) @map("elevated_approval")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@index([generatedTestId, createdAt])
+  @@map("ai_review_records")
+}
+
+model AiFeedback {
+  id                   String   @id
+  organizationId       String   @map("organization_id")
+  projectId            String?  @map("project_id")
+  requestId            String?  @map("request_id")
+  generatedTestId      String?  @map("generated_test_id")
+  actorId              String   @map("actor_id")
+  feedbackType         String   @map("feedback_type")
+  rationale            String?
+  correctedValue       Json?    @map("corrected_value")
+  qualityRating        Int?     @map("quality_rating")
+  reviewerEditDistance Int?     @map("reviewer_edit_distance")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, createdAt])
+  @@map("ai_feedback")
+}
+
+model AiEvaluationDataset {
+  id             String   @id
+  organizationId String?  @map("organization_id")
+  name           String
+  useCase        String   @map("use_case")
+  version        Int
+  cases          Json
+  classification String   @default("INTERNAL")
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([name, version, organizationId])
+  @@map("ai_evaluation_datasets")
+}
+
+model AiEvaluationRun {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  datasetId      String    @map("dataset_id")
+  providerId     String    @map("provider_id")
+  modelId        String    @map("model_id")
+  status         String    @default("RUNNING")
+  metrics        Json      @default("{}")
+  passed         Boolean?
+  requestedBy    String    @map("requested_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("ai_evaluation_runs")
+}
+
+model AiEvaluationResult {
+  id              String   @id
+  evaluationRunId String   @map("evaluation_run_id")
+  caseId          String   @map("case_id")
+  passed          Boolean
+  metrics         Json
+  failureReason   String?  @map("failure_reason")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([evaluationRunId])
+  @@map("ai_evaluation_results")
+}
+
+model RetrievalDocument {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  projectId      String?   @map("project_id")
+  sourceType     String    @map("source_type")
+  sourceId       String    @map("source_id")
+  sourceVersion  String    @map("source_version")
+  title          String
+  classification String
+  contentHash    String    @map("content_hash")
+  status         String    @default("ACTIVE")
+  staleAt        DateTime? @map("stale_at")
+  retentionUntil DateTime? @map("retention_until")
+  metadata       Json      @default("{}")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, projectId, sourceType, sourceId, sourceVersion])
+  @@index([organizationId, projectId, status])
+  @@map("retrieval_documents")
+}
+
+model RetrievalChunk {
+  id             String                 @id
+  documentId     String                 @map("document_id")
+  organizationId String                 @map("organization_id")
+  projectId      String?                @map("project_id")
+  ordinal        Int
+  content        String
+  contentHash    String                 @map("content_hash")
+  classification String
+  tokenCount     Int                    @map("token_count")
+  embeddingModel String                 @map("embedding_model")
+  embedding      Json?
+  vector         Unsupported("vector")?
+  metadata       Json                   @default("{}")
+  createdAt      DateTime               @default(now()) @map("created_at")
+
+  @@unique([documentId, ordinal])
+  @@index([organizationId, projectId, classification])
+  @@map("retrieval_chunks")
+}
+
+model CoverageSnapshot {
+  id              String   @id
+  organizationId  String   @map("organization_id")
+  projectId       String   @map("project_id")
+  apiDefinitionId String?  @map("api_definition_id")
+  releaseId       String?  @map("release_id")
+  scopeType       String   @map("scope_type")
+  scopeId         String   @map("scope_id")
+  score           Decimal  @db.Decimal(5, 2)
+  dimensions      Json
+  weights         Json
+  disclaimer      String
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("coverage_snapshots")
+}
+
+model CoverageFinding {
+  id             String   @id
+  snapshotId     String   @map("snapshot_id")
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  operationId    String?  @map("operation_id")
+  type           String
+  severity       String
+  description    String
+  recommendation String
+  status         String   @default("OPEN")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, status])
+  @@index([snapshotId])
+  @@map("coverage_findings")
+}
+
+model FailureClassification {
+  id                       String   @id
+  organizationId           String   @map("organization_id")
+  projectId                String   @map("project_id")
+  runId                    String   @map("run_id")
+  requestId                String?  @map("request_id")
+  primaryClassification    String   @map("primary_classification")
+  secondaryClassifications String[] @map("secondary_classifications")
+  confidence               Decimal  @db.Decimal(5, 4)
+  evidenceReferences       Json     @map("evidence_references")
+  modelRationale           String   @map("model_rationale")
+  recommendedOwner         String?  @map("recommended_owner")
+  suggestedActions         Json     @map("suggested_actions")
+  createdAt                DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, runId])
+  @@map("failure_classifications")
+}
+
+model RootCauseHypothesis {
+  id                 String   @id
+  organizationId     String   @map("organization_id")
+  projectId          String   @map("project_id")
+  runId              String   @map("run_id")
+  requestId          String?  @map("request_id")
+  hypothesis         String
+  confidence         Decimal  @db.Decimal(5, 4)
+  evidenceReferences Json     @map("evidence_references")
+  assumptions        Json
+  suggestedActions   Json     @map("suggested_actions")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, runId])
+  @@map("root_cause_hypotheses")
+}
+
+model SchemaChangeImpact {
+  id                   String   @id
+  organizationId       String   @map("organization_id")
+  projectId            String   @map("project_id")
+  apiDefinitionId      String   @map("api_definition_id")
+  fromVersion          String   @map("from_version")
+  toVersion            String   @map("to_version")
+  structuralDiff       Json     @map("structural_diff")
+  breakingChanges      Json     @map("breaking_changes")
+  impactedTests        Json     @map("impacted_tests")
+  impactedEnvironments Json     @map("impacted_environments")
+  recommendations      Json
+  status               String   @default("PENDING_REVIEW")
+  requestId            String?  @map("request_id")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, apiDefinitionId, createdAt(sort: Desc)])
+  @@map("schema_change_impacts")
+}
+
+model MaintenanceRecommendation {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  testCaseId     String?  @map("test_case_id")
+  type           String
+  severity       String
+  recommendation String
+  evidence       Json
+  status         String   @default("OPEN")
+  requestId      String?  @map("request_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, status, createdAt(sort: Desc)])
+  @@map("maintenance_recommendations")
+}
+
+model TestEngine {
+  id          String   @id
+  key         String   @unique
+  name        String
+  description String?
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("test_engines")
+}
+
+model EngineVersion {
+  id                      String   @id
+  engineId                String   @map("engine_id")
+  version                 String
+  imageDigest             String?  @map("image_digest")
+  signature               String?
+  testDefinitionVersions  String[] @map("test_definition_versions")
+  protocols               String[]
+  assertionTypes          String[] @map("assertion_types")
+  configurationSchema     Json     @default("{}") @map("configuration_schema")
+  resourceProfile         Json     @default("{}") @map("resource_profile")
+  runnerTypes             String[] @map("runner_types")
+  deprecated              Boolean  @default(false)
+  minimumRunnerVersion    String   @default("1.0.0") @map("minimum_runner_version")
+  securityApprovalStatus  String   @default("PENDING") @map("security_approval_status")
+  vulnerabilityScanStatus String   @default("PENDING") @map("vulnerability_scan_status")
+  enabled                 Boolean  @default(true)
+  createdAt               DateTime @default(now()) @map("created_at")
+
+  @@unique([engineId, version])
+  @@index([engineId, enabled, deprecated])
+  @@map("engine_versions")
+}
+
+model EngineCapability {
+  id              String  @id
+  engineVersionId String  @map("engine_version_id")
+  capability      String
+  protocol        String?
+  metadata        Json    @default("{}")
+
+  @@unique([engineVersionId, capability, protocol])
+  @@index([engineVersionId])
+  @@map("engine_capabilities")
+}
+
+model EngineRegistryEntry {
+  id                    String    @id
+  organizationId        String?   @map("organization_id")
+  projectId             String?   @map("project_id")
+  engineVersionId       String    @map("engine_version_id")
+  status                String    @default("PENDING")
+  enabled               Boolean   @default(false)
+  organizationAllowlist String[]  @map("organization_allowlist")
+  projectAllowlist      String[]  @map("project_allowlist")
+  approvedByUserId      String?   @map("approved_by_user_id")
+  approvedAt            DateTime? @map("approved_at")
+  revokedAt             DateTime? @map("revoked_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, enabled])
+  @@index([engineVersionId, status])
+  @@map("engine_registry_entries")
+}
+
+model EnginePolicyAssignment {
+  id                String   @id
+  organizationId    String   @map("organization_id")
+  projectId         String?  @map("project_id")
+  engineId          String   @map("engine_id")
+  environment       String?
+  productionEnabled Boolean  @default(false) @map("production_enabled")
+  policy            Json     @default("{}")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, engineId])
+  @@map("engine_policy_assignments")
+}
+
+model ContractDefinition {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  name           String
+  type           String
+  providerId     String?  @map("provider_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId])
+  @@map("contract_definitions")
+}
+
+model ContractVersion {
+  id                   String   @id
+  organizationId       String   @map("organization_id")
+  projectId            String   @map("project_id")
+  contractDefinitionId String   @map("contract_definition_id")
+  version              String
+  branch               String?
+  release              String?
+  content              Json
+  contentHash          String   @map("content_hash")
+  status               String   @default("PENDING")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@unique([contractDefinitionId, version])
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("contract_versions")
+}
+
+model ContractVerification {
+  id                String    @id
+  organizationId    String    @map("organization_id")
+  projectId         String    @map("project_id")
+  contractVersionId String    @map("contract_version_id")
+  consumerId        String?   @map("consumer_id")
+  providerId        String?   @map("provider_id")
+  runId             String?   @map("run_id")
+  status            String
+  pending           Boolean   @default(false)
+  result            Json      @default("{}")
+  verifiedAt        DateTime? @map("verified_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, contractVersionId])
+  @@map("contract_verifications")
+}
+
+model ContractConsumer {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  name           String
+  branch         String?
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, projectId, name])
+  @@map("contract_consumers")
+}
+
+model ContractProvider {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  name           String
+  version        String?
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, projectId, name])
+  @@map("contract_providers")
+}
+
+model ContractInteraction {
+  id                String   @id
+  organizationId    String   @map("organization_id")
+  projectId         String   @map("project_id")
+  contractVersionId String   @map("contract_version_id")
+  description       String
+  providerState     Json?    @map("provider_state")
+  request           Json
+  expectedResponse  Json     @map("expected_response")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, contractVersionId])
+  @@map("contract_interactions")
+}
+
+model ContractPromotion {
+  id                String   @id
+  organizationId    String   @map("organization_id")
+  projectId         String   @map("project_id")
+  contractVersionId String   @map("contract_version_id")
+  fromStage         String?  @map("from_stage")
+  toStage           String   @map("to_stage")
+  status            String
+  promotedBy        String   @map("promoted_by")
+  evidence          Json     @default("{}")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, contractVersionId])
+  @@map("contract_promotions")
+}
+
+model SecurityScan {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  projectId      String    @map("project_id")
+  runId          String?   @map("run_id")
+  profile        String
+  target         String
+  environment    String
+  authorization  Json
+  status         String    @default("QUEUED")
+  startedAt      DateTime? @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("security_scans")
+}
+
+model SecurityFinding {
+  id              String    @id
+  organizationId  String    @map("organization_id")
+  projectId       String    @map("project_id")
+  scanId          String    @map("scan_id")
+  fingerprint     String
+  title           String
+  description     String
+  severity        String
+  confidence      String
+  category        String
+  owaspReferences String[]  @map("owasp_references")
+  location        Json
+  evidence        Json
+  remediation     String?
+  status          String    @default("OPEN")
+  ownerUserId     String?   @map("owner_user_id")
+  dueAt           DateTime? @map("due_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, fingerprint])
+  @@index([organizationId, projectId, status, severity])
+  @@index([scanId])
+  @@map("security_findings")
+}
+
+model SecurityFindingEvent {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  findingId      String   @map("finding_id")
+  actorId        String   @map("actor_id")
+  action         String
+  previousStatus String?  @map("previous_status")
+  newStatus      String?  @map("new_status")
+  reason         String?
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, findingId, createdAt])
+  @@map("security_finding_events")
+}
+
+model SecuritySuppression {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  projectId      String    @map("project_id")
+  findingId      String    @map("finding_id")
+  reason         String
+  approvedBy     String    @map("approved_by")
+  expiresAt      DateTime? @map("expires_at")
+  revokedAt      DateTime? @map("revoked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, findingId])
+  @@map("security_suppressions")
+}
+
+model PerformanceTest {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  name           String
+  scenario       Json
+  safetyLimits   Json     @map("safety_limits")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId])
+  @@map("performance_tests")
+}
+
+model PerformanceRun {
+  id                String    @id
+  organizationId    String    @map("organization_id")
+  projectId         String    @map("project_id")
+  performanceTestId String    @map("performance_test_id")
+  runId             String?   @map("run_id")
+  baselineId        String?   @map("baseline_id")
+  status            String
+  metricsUri        String?   @map("metrics_uri")
+  comparison        Json      @default("{}")
+  startedAt         DateTime? @map("started_at")
+  completedAt       DateTime? @map("completed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("performance_runs")
+}
+
+model PerformanceThreshold {
+  id                String   @id
+  organizationId    String   @map("organization_id")
+  projectId         String   @map("project_id")
+  performanceTestId String   @map("performance_test_id")
+  metric            String
+  operator          String
+  value             Float
+  required          Boolean  @default(true)
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, performanceTestId])
+  @@map("performance_thresholds")
+}
+
+model PerformanceBaseline {
+  id                String   @id
+  organizationId    String   @map("organization_id")
+  projectId         String   @map("project_id")
+  performanceTestId String   @map("performance_test_id")
+  performanceRunId  String   @map("performance_run_id")
+  name              String
+  summary           Json
+  createdBy         String   @map("created_by")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, performanceTestId])
+  @@map("performance_baselines")
+}
+
+model PerformanceSummary {
+  id               String   @id
+  organizationId   String   @map("organization_id")
+  projectId        String   @map("project_id")
+  performanceRunId String   @map("performance_run_id")
+  requestCount     Int      @map("request_count")
+  errorRate        Float    @map("error_rate")
+  throughput       Float
+  latencyP50Ms     Float    @map("latency_p50_ms")
+  latencyP90Ms     Float    @map("latency_p90_ms")
+  latencyP95Ms     Float    @map("latency_p95_ms")
+  latencyP99Ms     Float    @map("latency_p99_ms")
+  bytesReceived    BigInt   @map("bytes_received")
+  bytesSent        BigInt   @map("bytes_sent")
+  checks           Json
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@unique([performanceRunId])
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("performance_summaries")
+}
+
+model GraphqlSchema {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String   @map("project_id")
+  name           String
+  endpoint       String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId])
+  @@map("graphql_schemas")
+}
+
+model GraphqlSchemaVersion {
+  id              String   @id
+  organizationId  String   @map("organization_id")
+  projectId       String   @map("project_id")
+  graphqlSchemaId String   @map("graphql_schema_id")
+  version         String
+  schema          String
+  schemaHash      String   @map("schema_hash")
+  breakingChanges Json     @default("[]") @map("breaking_changes")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([graphqlSchemaId, version])
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("graphql_schema_versions")
+}
+
+model MessagingConnection {
+  id               String   @id
+  organizationId   String   @map("organization_id")
+  projectId        String   @map("project_id")
+  name             String
+  protocol         String
+  endpoints        String[]
+  secretReferences String[] @map("secret_references")
+  configuration    Json     @default("{}")
+  enabled          Boolean  @default(true)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, protocol])
+  @@map("messaging_connections")
+}
+
+model MessagingTestDefinition {
+  id                    String   @id
+  organizationId        String   @map("organization_id")
+  projectId             String   @map("project_id")
+  messagingConnectionId String   @map("messaging_connection_id")
+  name                  String
+  protocol              String
+  definition            Json
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, protocol])
+  @@map("messaging_test_definitions")
+}
+
+model DatabaseConnection {
+  id               String   @id
+  organizationId   String   @map("organization_id")
+  projectId        String   @map("project_id")
+  name             String
+  engine           String   @default("POSTGRESQL")
+  secretReferences String[] @map("secret_references")
+  configuration    Json     @default("{}")
+  readOnly         Boolean  @default(true) @map("read_only")
+  enabled          Boolean  @default(true)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, enabled])
+  @@map("database_connections")
+}
+
+model DatabaseQueryTemplate {
+  id                   String   @id
+  organizationId       String   @map("organization_id")
+  projectId            String   @map("project_id")
+  databaseConnectionId String   @map("database_connection_id")
+  name                 String
+  query                String
+  parameters           Json     @default("[]")
+  maxRows              Int      @default(100) @map("max_rows")
+  timeoutMs            Int      @default(5000) @map("timeout_ms")
+  elevatedApproval     Boolean  @default(false) @map("elevated_approval")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, databaseConnectionId])
+  @@map("database_query_templates")
+}
+
+model QualityGateProfile {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String?  @map("project_id")
+  name           String
+  releaseProfile String?  @map("release_profile")
+  rules          Json
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([organizationId, projectId, enabled])
+  @@map("quality_gate_profiles")
+}
+
+model QualityGateRun {
+  id                   String   @id
+  organizationId       String   @map("organization_id")
+  projectId            String   @map("project_id")
+  qualityGateProfileId String   @map("quality_gate_profile_id")
+  releaseId            String?  @map("release_id")
+  status               String
+  outcome              String
+  evidence             Json     @default("{}")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@map("quality_gate_runs")
+}
+
+model QualityGateResult {
+  id               String   @id
+  organizationId   String   @map("organization_id")
+  projectId        String   @map("project_id")
+  qualityGateRunId String   @map("quality_gate_run_id")
+  ruleKey          String   @map("rule_key")
+  status           String
+  actual           Json?
+  expected         Json?
+  message          String?
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, qualityGateRunId])
+  @@map("quality_gate_results")
+}
+
+model PluginManifest {
+  id             String   @id
+  organizationId String?  @map("organization_id")
+  key            String
+  name           String
+  description    String?
+  capabilities   String[]
+  hooks          String[]
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, key])
+  @@map("plugin_manifests")
+}
+
+model PluginVersion {
+  id                      String    @id
+  pluginManifestId        String    @map("plugin_manifest_id")
+  version                 String
+  imageDigest             String    @map("image_digest")
+  signature               String
+  configurationSchema     Json      @default("{}") @map("configuration_schema")
+  requestedPermissions    Json      @default("[]") @map("requested_permissions")
+  networkPolicy           Json      @default("{}") @map("network_policy")
+  resourceLimits          Json      @default("{}") @map("resource_limits")
+  vulnerabilityScanStatus String    @default("PENDING") @map("vulnerability_scan_status")
+  revokedAt               DateTime? @map("revoked_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+
+  @@unique([pluginManifestId, version])
+  @@map("plugin_versions")
+}
+
+model PluginApproval {
+  id              String    @id
+  organizationId  String    @map("organization_id")
+  projectId       String?   @map("project_id")
+  pluginVersionId String    @map("plugin_version_id")
+  status          String    @default("PENDING")
+  approvedBy      String?   @map("approved_by")
+  approvedAt      DateTime? @map("approved_at")
+  revokedAt       DateTime? @map("revoked_at")
+  reason          String?
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, projectId, status])
+  @@map("plugin_approvals")
+}
+
+model RunnerRegistration {
+  id                  String          @id
+  organizationId      String          @map("organization_id")
+  projectId           String?         @map("project_id")
+  tokenHash           String          @unique @map("token_hash")
+  tokenPrefix         String          @map("token_prefix")
+  allowedCapabilities ExecutionType[] @map("allowed_capabilities")
+  allowedScopes       Json            @default("[]") @map("allowed_scopes")
+  maxConcurrency      Int             @default(1) @map("max_concurrency")
+  expiresAt           DateTime        @map("expires_at")
+  usedAt              DateTime?       @map("used_at")
+  revokedAt           DateTime?       @map("revoked_at")
+  createdByUserId     String          @map("created_by_user_id")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  organization        Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy           User            @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, expiresAt])
+  @@map("runner_registrations")
+}
+
+model RunnerCredential {
+  id          String         @id
+  runnerId    String         @map("runner_id")
+  tokenHash   String         @unique @map("token_hash")
+  tokenPrefix String         @map("token_prefix")
+  expiresAt   DateTime       @map("expires_at")
+  revokedAt   DateTime?      @map("revoked_at")
+  lastUsedAt  DateTime?      @map("last_used_at")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  runner      RunnerInstance @relation(fields: [runnerId], references: [id], onDelete: Cascade)
+
+  @@index([runnerId, expiresAt])
+  @@map("runner_credentials")
+}
+
+model RunnerCapability {
+  id         String         @id
+  runnerId   String         @map("runner_id")
+  capability ExecutionType
+  runner     RunnerInstance @relation(fields: [runnerId], references: [id], onDelete: Cascade)
+
+  @@unique([runnerId, capability])
+  @@map("runner_capabilities")
+}
+
+model RunnerScope {
+  id        String          @id
+  runnerId  String          @map("runner_id")
+  type      RunnerScopeType
+  value     String
+  createdAt DateTime        @default(now()) @map("created_at")
+  runner    RunnerInstance  @relation(fields: [runnerId], references: [id], onDelete: Cascade)
+
+  @@unique([runnerId, type, value])
+  @@map("runner_scopes")
+}
+
+model RunnerVersion {
+  id         String         @id
+  runnerId   String         @map("runner_id")
+  version    String
+  runtime    String
+  platform   String
+  metadata   Json           @default("{}")
+  reportedAt DateTime       @default(now()) @map("reported_at")
+  runner     RunnerInstance @relation(fields: [runnerId], references: [id], onDelete: Cascade)
+
+  @@index([runnerId, reportedAt(sort: Desc)])
+  @@map("runner_versions")
+}
+
+model ExecutionArtifact {
+  id          String                   @id
+  runId       String                   @map("run_id")
+  attemptId   String?                  @map("attempt_id")
+  name        String
+  contentType String                   @map("content_type")
+  storageKey  String                   @map("storage_key")
+  sizeBytes   BigInt                   @map("size_bytes")
+  sha256      String
+  redacted    Boolean                  @default(true)
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  run         TestRun                  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  integrity   ArtifactIntegrityRecord?
+
+  @@index([runId, createdAt])
+  @@map("execution_artifacts")
+}
+
+model ArtifactIntegrityRecord {
+  id         String            @id
+  artifactId String            @unique @map("artifact_id")
+  algorithm  String            @default("sha256")
+  digest     String
+  signature  String?
+  verified   Boolean
+  verifiedAt DateTime?         @map("verified_at")
+  createdAt  DateTime          @default(now()) @map("created_at")
+  artifact   ExecutionArtifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+
+  @@map("artifact_integrity_records")
+}
+
+model NetworkPolicyProfile {
+  id                    String         @id
+  organizationId        String         @map("organization_id")
+  projectId             String?        @map("project_id")
+  poolId                String?        @unique @map("pool_id")
+  name                  String
+  restricted            Boolean        @default(true)
+  allowDns              Boolean        @default(true) @map("allow_dns")
+  egressAllowlist       Json           @default("[]") @map("egress_allowlist")
+  controlPlaneEndpoints Json           @default("[]") @map("control_plane_endpoints")
+  artifactEndpoints     Json           @default("[]") @map("artifact_endpoints")
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+  organization          Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project               Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  pool                  ExecutionPool? @relation(fields: [poolId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, projectId])
+  @@map("network_policy_profiles")
+}
+
+model ExecutionResourceProfile {
+  id                      String         @id
+  organizationId          String         @map("organization_id")
+  poolId                  String?        @unique @map("pool_id")
+  name                    String
+  cpuRequest              String         @default("100m") @map("cpu_request")
+  cpuLimit                String         @default("1000m") @map("cpu_limit")
+  memoryRequest           String         @default("128Mi") @map("memory_request")
+  memoryLimit             String         @default("512Mi") @map("memory_limit")
+  ephemeralStorageLimit   String         @default("1Gi") @map("ephemeral_storage_limit")
+  activeDeadlineSeconds   Int            @default(300) @map("active_deadline_seconds")
+  ttlSecondsAfterFinished Int            @default(300) @map("ttl_seconds_after_finished")
+  createdAt               DateTime       @default(now()) @map("created_at")
+  updatedAt               DateTime       @updatedAt @map("updated_at")
+  organization            Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  pool                    ExecutionPool? @relation(fields: [poolId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("execution_resource_profiles")
+}
+
+model ExecutionSnapshot {
+  id                              String        @id
+  runId                           String        @unique @map("run_id")
+  organizationId                  String        @map("organization_id")
+  projectId                       String        @map("project_id")
+  testDefinitionVersion           Int           @map("test_definition_version")
+  testDefinition                  Json          @map("test_definition")
+  environmentConfigurationVersion String?       @map("environment_configuration_version")
+  environmentConfiguration        Json          @default("{}") @map("environment_configuration")
+  apiDefinitionVersion            String?       @map("api_definition_version")
+  runtimeVariables                Json          @default("{}") @map("runtime_variables")
+  secretReferences                Json          @default("[]") @map("secret_references")
+  workerRuntimeVersion            String        @map("worker_runtime_version")
+  workerImageDigest               String?       @map("worker_image_digest")
+  effectiveEgressPolicy           Json          @default("{}") @map("effective_egress_policy")
+  executionType                   ExecutionType @map("execution_type")
+  executionRegion                 String?       @map("execution_region")
+  engineId                        String?       @map("engine_id")
+  engineVersion                   String?       @map("engine_version")
+  protocol                        String?
+  initiatingPrincipal             Json          @map("initiating_principal")
+  createdAt                       DateTime      @default(now()) @map("created_at")
+  run                             TestRun       @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, projectId, createdAt])
+  @@map("execution_snapshots")
+}
+
+model ExecutionJob {
+  id             String    @id
+  runId          String    @unique @map("run_id")
+  status         JobStatus @default(READY)
+  priority       Int       @default(0)
+  availableAt    DateTime  @default(now()) @map("available_at")
+  leaseOwnerId   String?   @map("lease_owner_id")
+  leaseExpiresAt DateTime? @map("lease_expires_at")
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(3) @map("max_attempts")
+  lastError      String?   @map("last_error")
+  traceContext   Json      @default("{}") @map("trace_context")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  run            TestRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt, priority(sort: Desc)])
+  @@index([leaseExpiresAt])
+  @@map("execution_jobs")
+}
+
+model ExecutionEvent {
+  id        BigInt           @id @default(autoincrement())
+  runId     String           @map("run_id")
+  type      String
+  status    ExecutionStatus?
+  progress  Int?
+  payload   Json             @default("{}")
+  createdAt DateTime         @default(now()) @map("created_at")
+  run       TestRun          @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, id])
+  @@index([createdAt])
+  @@map("execution_events")
+}
+
+model WorkerInstance {
+  id              String             @id
+  runtimeVersion  String             @map("runtime_version")
+  capabilities    ExecutionType[]
+  status          WorkerStatus       @default(ONLINE)
+  endpoint        String
+  maxConcurrency  Int                @default(1) @map("max_concurrency")
+  activeJobs      Int                @default(0) @map("active_jobs")
+  startedAt       DateTime           @default(now()) @map("started_at")
+  lastHeartbeatAt DateTime           @default(now()) @map("last_heartbeat_at")
+  stoppedAt       DateTime?          @map("stopped_at")
+  heartbeats      WorkerHeartbeat[]
+  attempts        ExecutionAttempt[]
+
+  @@index([status, lastHeartbeatAt])
+  @@map("worker_instances")
+}
+
+model WorkerHeartbeat {
+  id         BigInt         @id @default(autoincrement())
+  workerId   String         @map("worker_id")
+  activeJobs Int            @default(0) @map("active_jobs")
+  metadata   Json           @default("{}")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  worker     WorkerInstance @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId, createdAt(sort: Desc)])
+  @@map("worker_heartbeats")
+}
+
+model ExecutionAttempt {
+  id                  String                 @id
+  runId               String                 @map("run_id")
+  workerId            String?                @map("worker_id")
+  attemptNumber       Int                    @map("attempt_number")
+  leaseExpiresAt      DateTime?              @map("lease_expires_at")
+  startedAt           DateTime?              @map("started_at")
+  completedAt         DateTime?              @map("completed_at")
+  outcome             String?
+  error               String?
+  provider            ExecutionProviderType?
+  externalExecutionId String?                @map("external_execution_id")
+  createdAt           DateTime               @default(now()) @map("created_at")
+  run                 TestRun                @relation(fields: [runId], references: [id], onDelete: Cascade)
+  worker              WorkerInstance?        @relation(fields: [workerId], references: [id], onDelete: SetNull)
+
+  @@unique([runId, attemptNumber])
+  @@index([workerId, createdAt])
+  @@index([provider, externalExecutionId])
+  @@map("execution_attempts")
+}
+
+model DeadLetterJob {
+  id        String   @id
+  runId     String   @unique @map("run_id")
+  reason    String
+  attempts  Int
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+  run       TestRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@map("dead_letter_jobs")
+}
+
+// Milestone 8 production-administration plane. These records intentionally keep
+// tenant identifiers explicit so every service query can enforce isolation.
+model Region {
+  id                 String   @id
+  key                String   @unique
+  name               String
+  provider           String
+  status             String   @default("ACTIVE")
+  role               String   @default("PASSIVE")
+  dataResidencyZones String[] @default([]) @map("data_residency_zones")
+  capabilities       String[] @default([])
+  configuration      Json     @default("{}")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([status, role])
+  @@map("regions")
+}
+
+model TenantRegionAssignment {
+  id                         String   @id
+  organizationId             String   @unique @map("organization_id")
+  homeRegionId               String   @map("home_region_id")
+  permittedExecutionRegions  String[] @default([]) @map("permitted_execution_regions")
+  prohibitedExecutionRegions String[] @default([]) @map("prohibited_execution_regions")
+  aiRegions                  String[] @default([]) @map("ai_regions")
+  artifactRegionId           String?  @map("artifact_region_id")
+  backupRegionId             String?  @map("backup_region_id")
+  runnerRegions              String[] @default([]) @map("runner_regions")
+  residencyPolicy            Json     @default("{}") @map("residency_policy")
+  migrationState             String   @default("STABLE") @map("migration_state")
+  updatedBy                  String?  @map("updated_by")
+  createdAt                  DateTime @default(now()) @map("created_at")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  @@index([homeRegionId, migrationState])
+  @@map("tenant_region_assignments")
+}
+
+model RegionMigrationJob {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  fromRegionId   String    @map("from_region_id")
+  toRegionId     String    @map("to_region_id")
+  status         String    @default("PLANNED")
+  dryRun         Boolean   @default(true) @map("dry_run")
+  validation     Json      @default("{}")
+  requestedBy    String    @map("requested_by")
+  approvedBy     String?   @map("approved_by")
+  approvedAt     DateTime? @map("approved_at")
+  startedAt      DateTime? @map("started_at")
+  rollbackReference String? @map("rollback_reference")
+  replicationLagLimitMs Int @default(30000) @map("replication_lag_limit_ms")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("region_migration_jobs")
+}
+
+model RegionalServiceHealth {
+  id               String   @id
+  regionId         String   @map("region_id")
+  service          String
+  status           String
+  capacityPercent  Float?   @map("capacity_percent")
+  replicationLagMs Int?     @map("replication_lag_ms")
+  details          Json     @default("{}")
+  checkedAt        DateTime @default(now()) @map("checked_at")
+
+  @@unique([regionId, service])
+  @@index([status, checkedAt])
+  @@map("regional_service_health")
+}
+
+model SubscriptionPlan {
+  id            String   @id
+  key           String   @unique
+  name          String
+  edition       String
+  enabled       Boolean  @default(true)
+  trialDays     Int      @default(0) @map("trial_days")
+  configuration Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("subscription_plans")
+}
+
+model PlanEntitlement {
+  id        String   @id
+  planId    String   @map("plan_id")
+  key       String
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([planId, key])
+  @@map("plan_entitlements")
+}
+
+model Subscription {
+  id                     String    @id
+  organizationId         String    @unique @map("organization_id")
+  planId                 String    @map("plan_id")
+  provider               String    @default("MANUAL")
+  providerCustomerId     String?   @unique @map("provider_customer_id")
+  providerSubscriptionId String?   @unique @map("provider_subscription_id")
+  status                 String    @default("ACTIVE")
+  currency               String    @default("USD")
+  trialEndsAt            DateTime? @map("trial_ends_at")
+  currentPeriodStart     DateTime? @map("current_period_start")
+  currentPeriodEnd       DateTime? @map("current_period_end")
+  suspensionReason       String?   @map("suspension_reason")
+  contractStartsAt       DateTime? @map("contract_starts_at")
+  contractEndsAt         DateTime? @map("contract_ends_at")
+  renewsAt               DateTime? @map("renews_at")
+  canceledAt             DateTime? @map("canceled_at")
+  purchaseOrder          String?   @map("purchase_order")
+  taxMetadata            Json      @default("{}") @map("tax_metadata")
+  discountMetadata       Json      @default("{}") @map("discount_metadata")
+  suspensionPolicy       Json      @default("{}") @map("suspension_policy")
+  metadata               Json      @default("{}")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  @@index([provider, status])
+  @@map("subscriptions")
+}
+
+model TenantEntitlement {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  key            String
+  value          Json
+  source         String    @default("PLAN")
+  expiresAt      DateTime? @map("expires_at")
+  reason         String?
+  approvedBy     String?   @map("approved_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, key])
+  @@index([organizationId, expiresAt])
+  @@map("tenant_entitlements")
+}
+
+model UsageMeter {
+  id          String   @id
+  key         String   @unique
+  unit        String
+  aggregation String
+  billable    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("usage_meters")
+}
+
+model UsageRecord {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  projectId      String?  @map("project_id")
+  meterId        String   @map("meter_id")
+  idempotencyKey String   @map("idempotency_key")
+  quantity       Float
+  source         String
+  dimensions     Json     @default("{}")
+  occurredAt     DateTime @map("occurred_at")
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+
+  @@unique([organizationId, meterId, idempotencyKey])
+  @@index([organizationId, meterId, occurredAt])
+  @@map("usage_records")
+}
+
+model UsageAggregate {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  meterId        String   @map("meter_id")
+  periodStart    DateTime @map("period_start")
+  periodEnd      DateTime @map("period_end")
+  quantity       Float
+  sourceCount    Int      @map("source_count")
+  checksum       String
+  calculatedAt   DateTime @default(now()) @map("calculated_at")
+
+  @@unique([organizationId, meterId, periodStart, periodEnd])
+  @@index([organizationId, periodStart])
+  @@map("usage_aggregates")
+}
+
+model Invoice {
+  id                String    @id
+  organizationId    String    @map("organization_id")
+  providerInvoiceId String?   @unique @map("provider_invoice_id")
+  number            String
+  status            String
+  currency          String
+  subtotal          Float
+  tax               Float     @default(0)
+  total             Float
+  periodStart       DateTime  @map("period_start")
+  periodEnd         DateTime  @map("period_end")
+  dueAt             DateTime? @map("due_at")
+  paidAt            DateTime? @map("paid_at")
+  metadata          Json      @default("{}")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@unique([organizationId, number])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id
+  invoiceId   String  @map("invoice_id")
+  meterKey    String? @map("meter_key")
+  description String
+  quantity    Float
+  unitPrice   Float   @map("unit_price")
+  amount      Float
+  metadata    Json    @default("{}")
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model BillingEvent {
+  id             String   @id
+  organizationId String?  @map("organization_id")
+  type           String
+  provider       String
+  externalId     String?  @map("external_id")
+  actorId        String?  @map("actor_id")
+  payload        Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([provider, externalId])
+  @@map("billing_events")
+}
+
+model BillingWebhookEvent {
+  id                String    @id
+  provider          String
+  providerEventId   String    @map("provider_event_id")
+  payloadHash       String    @map("payload_hash")
+  signatureVerified Boolean   @default(false) @map("signature_verified")
+  status            String    @default("RECEIVED")
+  attempts          Int       @default(0)
+  error             String?
+  receivedAt        DateTime  @default(now()) @map("received_at")
+  processedAt       DateTime? @map("processed_at")
+
+  @@unique([provider, providerEventId])
+  @@index([status, receivedAt])
+  @@map("billing_webhook_events")
+}
+
+model BillingAdjustment {
+  id                String    @id
+  organizationId    String    @map("organization_id")
+  meterKey          String    @map("meter_key")
+  periodStart       DateTime  @map("period_start")
+  periodEnd         DateTime  @map("period_end")
+  quantity          Float
+  reason            String
+  status            String    @default("PENDING_APPROVAL")
+  requestedBy       String    @map("requested_by")
+  approvedBy        String?   @map("approved_by")
+  approvedAt        DateTime? @map("approved_at")
+  usageRecordId     String?   @map("usage_record_id")
+  evidence          Json      @default("{}")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@map("billing_adjustments")
+}
+
+model Credit {
+  id             String    @id
+  organizationId String    @map("organization_id")
+  amount         Float
+  currency       String
+  reason         String
+  approvedBy     String    @map("approved_by")
+  expiresAt      DateTime? @map("expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("credits")
+}
+
+model License {
+  id               String    @id
+  organizationId   String    @map("organization_id")
+  edition          String
+  licenseKeyId     String    @unique @map("license_key_id")
+  payload          Json
+  signature        String
+  startsAt         DateTime  @map("starts_at")
+  expiresAt        DateTime  @map("expires_at")
+  graceEndsAt      DateTime  @map("grace_ends_at")
+  maxUsers         Int?      @map("max_users")
+  maxRunners       Int?      @map("max_runners")
+  minVersion       String?   @map("min_version")
+  maxVersion       String?   @map("max_version")
+  revokedAt        DateTime? @map("revoked_at")
+  revocationReason String?   @map("revocation_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, expiresAt])
+  @@map("licenses")
+}
+
+model LicenseFeature {
+  id        String @id
+  licenseId String @map("license_id")
+  key       String
+  value     Json
+
+  @@unique([licenseId, key])
+  @@map("license_features")
+}
+
+model FeatureFlag {
+  id             String    @id
+  key            String    @unique
+  description    String?
+  defaultEnabled Boolean   @default(false) @map("default_enabled")
+  killSwitch     Boolean   @default(false) @map("kill_switch")
+  owner          String
+  expiresAt      DateTime? @map("expires_at")
+  configuration  Json      @default("{}")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("feature_flags")
+}
+
+model FeatureFlagAssignment {
+  id             String    @id
+  flagId         String    @map("flag_id")
+  scopeType      String    @map("scope_type")
+  organizationId String?   @map("organization_id")
+  projectId      String?   @map("project_id")
+  regionId       String?   @map("region_id")
+  role           String?
+  channel        String?
+  percentage     Int       @default(100)
+  enabled        Boolean
+  reason         String
+  createdBy      String    @map("created_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  expiresAt      DateTime? @map("expires_at")
+
+  @@index([flagId, organizationId, projectId, regionId])
+  @@map("feature_flag_assignments")
+}
+
+model PlatformRoleAssignment {
+  id        String       @id
+  userId    String       @map("user_id")
+  role      PlatformRole
+  regionId  String?      @map("region_id")
+  createdBy String?      @map("created_by")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  @@unique([userId, role, regionId])
+  @@index([userId])
+  @@map("platform_role_assignments")
+}
+
+model SupportAccessRequest {
+  id                 String    @id
+  organizationId     String    @map("organization_id")
+  requestedBy        String    @map("requested_by")
+  ticketReference    String    @map("ticket_reference")
+  reason             String
+  requestedScopes    String[]  @map("requested_scopes")
+  durationMinutes    Int       @map("duration_minutes")
+  status             String    @default("PENDING_CUSTOMER")
+  customerApprovedBy String?   @map("customer_approved_by")
+  platformApprovedBy String?   @map("platform_approved_by")
+  rejectedBy         String?   @map("rejected_by")
+  expiresAt          DateTime? @map("expires_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@map("support_access_requests")
+}
+
+model SupportSession {
+  id                String    @id
+  requestId         String    @map("request_id")
+  organizationId    String    @map("organization_id")
+  supportUserId     String    @map("support_user_id")
+  scopes            String[]
+  sessionMetadata   Json      @default("{}") @map("session_metadata")
+  recordingMetadata Json      @default("{}") @map("recording_metadata")
+  startedAt         DateTime  @default(now()) @map("started_at")
+  expiresAt         DateTime  @map("expires_at")
+  terminatedAt      DateTime? @map("terminated_at")
+  terminationReason String?   @map("termination_reason")
+
+  @@index([organizationId, expiresAt])
+  @@map("support_sessions")
+}
+
+model BreakGlassSession {
+  id                String    @id
+  userId            String    @map("user_id")
+  incidentId        String    @map("incident_id")
+  reason            String
+  scopes            String[]
+  mfaVerified       Boolean   @map("mfa_verified")
+  firstApprovedBy   String    @map("first_approved_by")
+  secondApprovedBy  String?   @map("second_approved_by")
+  status            String    @default("PENDING_APPROVAL")
+  startedAt         DateTime? @map("started_at")
+  expiresAt         DateTime? @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  reviewCompletedAt DateTime? @map("review_completed_at")
+  metadata          Json      @default("{}")
+
+  @@index([userId, status, expiresAt])
+  @@map("break_glass_sessions")
+}
+
+model Incident {
+  id                    String    @id
+  severity              String
+  status                String    @default("OPEN")
+  title                 String
+  summary               String
+  commanderId           String    @map("commander_id")
+  communicationLeadId   String?   @map("communication_lead_id")
+  affectedRegions       String[]  @map("affected_regions")
+  affectedOrganizations String[]  @map("affected_organizations")
+  startedAt             DateTime  @map("started_at")
+  resolvedAt            DateTime? @map("resolved_at")
+  mitigation            String?
+  resolution            String?
+  postmortem            Json?
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, severity, startedAt(sort: Desc)])
+  @@map("incidents")
+}
+
+model IncidentEvent {
+  id         String   @id
+  incidentId String   @map("incident_id")
+  type       String
+  actorId    String   @map("actor_id")
+  message    String
+  payload    Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([incidentId, createdAt])
+  @@map("incident_events")
+}
+
+model MaintenanceWindow {
+  id               String   @id
+  title            String
+  status           String   @default("SCHEDULED")
+  affectedRegions  String[] @map("affected_regions")
+  affectedServices String[] @map("affected_services")
+  startsAt         DateTime @map("starts_at")
+  endsAt           DateTime @map("ends_at")
+  createdBy        String   @map("created_by")
+  notification     Json     @default("{}")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([status, startsAt])
+  @@map("maintenance_windows")
+}
+
+model ServiceStatusEvent {
+  id             String    @id
+  component      String
+  regionId       String?   @map("region_id")
+  visibility     String    @default("PUBLIC")
+  status         String
+  message        String
+  incidentId     String?   @map("incident_id")
+  maintenanceId  String?   @map("maintenance_id")
+  organizationId String?   @map("organization_id")
+  metadata       Json      @default("{}")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  endedAt        DateTime? @map("ended_at")
+
+  @@index([visibility, component, startedAt(sort: Desc)])
+  @@index([organizationId, startedAt(sort: Desc)])
+  @@map("service_status_events")
+}
+
+model StatusSubscriber {
+  id               String    @id
+  organizationId   String?   @map("organization_id")
+  contactReference String    @map("contact_reference")
+  channel          String
+  components       String[]
+  verifiedAt       DateTime? @map("verified_at")
+  unsubscribedAt   DateTime? @map("unsubscribed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@unique([contactReference, channel])
+  @@index([organizationId, unsubscribedAt])
+  @@map("status_subscribers")
+}
+
+model CustomerNotification {
+  id               String    @id
+  organizationId   String?   @map("organization_id")
+  type             String
+  channel          String
+  status           String    @default("PENDING")
+  subject          String
+  contentReference String    @map("content_reference")
+  relatedType      String?   @map("related_type")
+  relatedId        String?   @map("related_id")
+  scheduledAt      DateTime  @default(now()) @map("scheduled_at")
+  deliveredAt      DateTime? @map("delivered_at")
+  metadata         Json      @default("{}")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@index([organizationId, status, scheduledAt])
+  @@map("customer_notifications")
+}
+
+model OperationalControlAction {
+  id             String    @id
+  incidentId     String    @map("incident_id")
+  actorId        String    @map("actor_id")
+  action         String
+  targetType     String    @map("target_type")
+  targetId       String?   @map("target_id")
+  reason         String
+  previousValue  Json      @map("previous_value")
+  newValue       Json      @map("new_value")
+  expiresAt      DateTime? @map("expires_at")
+  revertedAt     DateTime? @map("reverted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([incidentId, createdAt])
+  @@index([action, expiresAt])
+  @@map("operational_control_actions")
+}
+
+model ServiceSlo {
+  id            String   @id
+  service       String
+  indicator     String
+  target        Float
+  windowDays    Int      @default(30) @map("window_days")
+  unit          String
+  enabled       Boolean  @default(true)
+  owner         String
+  configuration Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([service, indicator])
+  @@map("service_slos")
+}
+
+model SloMeasurement {
+  id          String   @id
+  sloId       String   @map("slo_id")
+  regionId    String?  @map("region_id")
+  goodEvents  BigInt   @map("good_events")
+  totalEvents BigInt   @map("total_events")
+  value       Float
+  periodStart DateTime @map("period_start")
+  periodEnd   DateTime @map("period_end")
+  measuredAt  DateTime @default(now()) @map("measured_at")
+
+  @@index([sloId, periodEnd(sort: Desc)])
+  @@map("slo_measurements")
+}
+
+model ErrorBudget {
+  id              String   @id
+  sloId           String   @map("slo_id")
+  periodStart     DateTime @map("period_start")
+  periodEnd       DateTime @map("period_end")
+  budgetPercent   Float    @map("budget_percent")
+  consumedPercent Float    @map("consumed_percent")
+  burnRate        Float    @map("burn_rate")
+  releasePolicy   String   @map("release_policy")
+  calculatedAt    DateTime @default(now()) @map("calculated_at")
+
+  @@unique([sloId, periodStart, periodEnd])
+  @@index([burnRate, periodEnd])
+  @@map("error_budgets")
+}
+
+model BackupRecord {
+  id                String    @id
+  organizationId    String?   @map("organization_id")
+  regionId          String    @map("region_id")
+  component         String
+  locationReference String    @map("location_reference")
+  status            String
+  encrypted         Boolean   @default(true)
+  checksum          String
+  sizeBytes         BigInt    @map("size_bytes")
+  startedAt         DateTime  @map("started_at")
+  completedAt       DateTime? @map("completed_at")
+  retentionUntil    DateTime  @map("retention_until")
+  verifiedAt        DateTime? @map("verified_at")
+  verification      Json      @default("{}")
+
+  @@index([regionId, component, completedAt(sort: Desc)])
+  @@index([organizationId, completedAt(sort: Desc)])
+  @@map("backup_records")
+}
+
+model RecoveryExercise {
+  id                 String    @id
+  type               String
+  regionId           String    @map("region_id")
+  targetRegionId     String?   @map("target_region_id")
+  status             String    @default("PLANNED")
+  requestedBy        String    @map("requested_by")
+  rpoTargetMinutes   Int       @map("rpo_target_minutes")
+  rtoTargetMinutes   Int       @map("rto_target_minutes")
+  observedRpoMinutes Int?      @map("observed_rpo_minutes")
+  observedRtoMinutes Int?      @map("observed_rto_minutes")
+  steps              Json      @default("[]")
+  evidence           Json      @default("{}")
+  startedAt          DateTime? @map("started_at")
+  completedAt        DateTime? @map("completed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("recovery_exercises")
+}
+
+model ReleaseVersion {
+  id                    String   @id
+  version               String   @unique
+  channel               String
+  status                String   @default("DRAFT")
+  databaseCompatibility String   @map("database_compatibility")
+  apiCompatibility      String   @map("api_compatibility")
+  migrationPlan         Json     @default("{}") @map("migration_plan")
+  rollbackPlan          Json     @default("{}") @map("rollback_plan")
+  releaseNotes          String   @map("release_notes")
+  deprecationAt         DateTime? @map("deprecation_at")
+  endOfSupportAt        DateTime? @map("end_of_support_at")
+  notifiedAt            DateTime? @map("notified_at")
+  createdBy             String   @map("created_by")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  @@index([channel, status])
+  @@map("release_versions")
+}
+
+model ReleaseRollout {
+  id             String    @id
+  releaseId      String    @map("release_id")
+  regionId       String?   @map("region_id")
+  stage          String
+  percentage     Int
+  status         String    @default("PENDING")
+  strategy       String    @default("CANARY")
+  healthCriteria Json      @default("{}") @map("health_criteria")
+  migrationCheck Json      @default("{}") @map("migration_check")
+  compatibilityCheck Json  @default("{}") @map("compatibility_check")
+  startedAt      DateTime? @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  rolledBackAt   DateTime? @map("rolled_back_at")
+
+  @@index([releaseId, stage])
+  @@map("release_rollouts")
+}
+
+model CustomerOnboarding {
+  id             String    @id
+  organizationId String    @unique @map("organization_id")
+  status         String    @default("NOT_STARTED")
+  ownerId        String?   @map("owner_id")
+  blocker        String?
+  completion     Int       @default(0)
+  startedAt      DateTime? @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([status, updatedAt])
+  @@map("customer_onboarding")
+}
+
+model OnboardingStep {
+  id           String    @id
+  onboardingId String    @map("onboarding_id")
+  key          String
+  title        String
+  ordinal      Int
+  status       String    @default("NOT_STARTED")
+  blocker      String?
+  evidence     Json      @default("{}")
+  completedBy  String?   @map("completed_by")
+  completedAt  DateTime? @map("completed_at")
+
+  @@unique([onboardingId, key])
+  @@index([onboardingId, ordinal])
+  @@map("onboarding_steps")
+}
+
+model TenantOffboardingJob {
+  id               String    @id
+  organizationId   String    @map("organization_id")
+  status           String    @default("PENDING_APPROVAL")
+  requestedBy      String    @map("requested_by")
+  approvedBy       String?   @map("approved_by")
+  reason           String
+  exportRequested  Boolean   @default(true) @map("export_requested")
+  deletionAfter    DateTime  @map("deletion_after")
+  legalHoldBlocked Boolean   @default(false) @map("legal_hold_blocked")
+  steps            Json      @default("[]")
+  evidence         Json      @default("{}")
+  currentStep      Int       @default(0) @map("current_step")
+  approvedAt       DateTime? @map("approved_at")
+  exportReference  String?   @map("export_reference")
+  deletionCertificateId String? @map("deletion_certificate_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  completedAt      DateTime? @map("completed_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([status, deletionAfter])
+  @@map("tenant_offboarding_jobs")
+}
+
+model ProductionService {
+  id                 String   @id
+  key                String   @unique
+  name               String
+  owner              String
+  tier               String
+  sloIds             String[] @map("slo_ids")
+  dependencies       String[]
+  runbookUrl         String   @map("runbook_url")
+  dashboardUrl       String   @map("dashboard_url")
+  alertPolicy        Json     @map("alert_policy")
+  escalationPolicy   Json     @map("escalation_policy")
+  capacityModel      Json     @map("capacity_model")
+  recoveryTier       String   @map("recovery_tier")
+  dataClassification String   @map("data_classification")
+  retentionPolicy    String   @map("retention_policy")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("production_services")
+}
+
+model CapacityForecast {
+  id              String   @id
+  service         String
+  regionId        String   @map("region_id")
+  resource        String
+  currentUsage    Float    @map("current_usage")
+  currentCapacity Float    @map("current_capacity")
+  forecastUsage   Float    @map("forecast_usage")
+  forecastAt      DateTime @map("forecast_at")
+  upperBound      Float    @map("upper_bound")
+  recommendation  String?
+  measuredAt      DateTime @default(now()) @map("measured_at")
+
+  @@index([service, regionId, forecastAt])
+  @@map("capacity_forecasts")
+}
+
+model ApiLifecyclePolicy {
+  id                      String    @id
+  apiVersion              String    @unique @map("api_version")
+  status                  String    @default("ACTIVE")
+  releasedAt              DateTime  @map("released_at")
+  deprecatedAt            DateTime? @map("deprecated_at")
+  sunsetAt                DateTime? @map("sunset_at")
+  compatibilityWindowDays Int       @default(180) @map("compatibility_window_days")
+  minimumClientVersion    String?   @map("minimum_client_version")
+  replacementVersion      String?   @map("replacement_version")
+  migrationGuide          String?   @map("migration_guide")
+  sdkVersions             Json      @default("{}") @map("sdk_versions")
+  notification            Json      @default("{}")
+  usageCount              BigInt    @default(0) @map("usage_count")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, sunsetAt])
+  @@map("api_lifecycle_policies")
+}
+
+model PlatformCostRecord {
+  id             String   @id
+  organizationId String?  @map("organization_id")
+  projectId      String?  @map("project_id")
+  runId          String?  @map("run_id")
+  regionId       String?  @map("region_id")
+  engine         String?
+  category       String
+  provider       String
+  quantity       Float
+  unit           String
+  amount         Decimal  @db.Decimal(14, 6)
+  currency       String   @default("USD")
+  idempotencyKey String   @unique @map("idempotency_key")
+  dimensions     Json     @default("{}")
+  occurredAt     DateTime @map("occurred_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId, occurredAt])
+  @@index([regionId, category, occurredAt])
+  @@map("platform_cost_records")
+}
+
+model OrganizationAuthConfig {
+  id             String   @id
+  organizationId String   @unique @map("organization_id")
+  providerType   String   @map("provider_type")
+  issuer         String
+  clientId       String   @map("client_id")
+  discoveryUri   String?  @map("discovery_uri")
+  domains        String[]
+  enforced       Boolean  @default(false)
+  enabled        Boolean  @default(false)
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("organization_auth_configs")
+}
+
+model CostAggregate {
+  id             String   @id
+  scopeKey       String   @default("platform") @map("scope_key")
+  organizationId String?  @map("organization_id")
+  periodStart    DateTime @map("period_start")
+  periodEnd      DateTime @map("period_end")
+  dimensionType  String   @map("dimension_type")
+  dimensionKey   String   @map("dimension_key")
+  cost           Decimal  @db.Decimal(14, 6)
+  revenue        Decimal? @db.Decimal(14, 6)
+  marginEstimate Decimal? @map("margin_estimate") @db.Decimal(14, 6)
+  anomaly        Boolean  @default(false)
+  budgetExceeded Boolean  @default(false) @map("budget_exceeded")
+  sourceCount    Int      @map("source_count")
+  checksum       String
+  calculatedAt   DateTime @default(now()) @map("calculated_at")
+
+  @@unique([scopeKey, periodStart, periodEnd, dimensionType, dimensionKey], map: "cost_aggregates_scope_period_dimension_key")
+  @@index([periodStart, dimensionType, anomaly])
+  @@map("cost_aggregates")
+}
+
+model LicenseRevocationImport {
+  id              String   @id
+  sourceReference String   @map("source_reference")
+  checksum        String   @unique
+  licenseKeyIds   String[] @map("license_key_ids")
+  importedBy      String   @map("imported_by")
+  importedAt      DateTime @default(now()) @map("imported_at")
+  evidence        Json     @default("{}")
+
+  @@map("license_revocation_imports")
+}
+
+enum ExecutionStatus {
+  QUEUED
+  ASSIGNED
+  RUNNING
+  PASSED
+  FAILED
+  CANCELED
+  TIMED_OUT
+  RETRYING
+  DEAD_LETTERED
+}
+
+enum ExecutionType {
+  FUNCTIONAL
+  CONTRACT
+  SECURITY
+  PERFORMANCE
+  GRAPHQL
+  MESSAGING
+  DATABASE
+}
+
+enum JobStatus {
+  READY
+  LEASED
+  COMPLETED
+  CANCELED
+  DEAD_LETTERED
+}
+
+enum WorkerStatus {
+  ONLINE
+  DRAINING
+  OFFLINE
+}
+
+enum ExecutionPoolType {
+  SHARED
+  TENANT
+  CUSTOMER_HOSTED
+}
+
+enum ExecutionProviderType {
+  KUBERNETES
+  LOCAL_DOCKER
+  CUSTOMER_RUNNER
+}
+
+enum RunnerStatus {
+  ONLINE
+  OFFLINE
+  DRAINING
+  REVOKED
+  INCOMPATIBLE
+}
+
+enum RunnerInstallationType {
+  DOCKER_COMPOSE
+  KUBERNETES
+  LINUX_SERVICE
+}
+
+enum RunnerScopeType {
+  PROJECT
+  TARGET_CIDR
+  TARGET_HOST
+  ARTIFACT_ENDPOINT
+  CONTROL_PLANE_ENDPOINT
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMINISTRATOR
+  AUDITOR
+}
+
+enum ProjectRole {
+  ADMINISTRATOR
+  TEST_ARCHITECT
+  TEST_ENGINEER
+  DEVELOPER
+  VIEWER
+  AUDITOR
+}
+
+enum ServiceAccountRole {
+  CICD_SERVICE_ACCOUNT
+}
+
+enum PlatformRole {
+  PLATFORM_ADMIN
+  BILLING_ADMIN
+  SUPPORT_ENGINEER
+  INCIDENT_COMMANDER
+  COMPLIANCE_ADMIN
+  RELEASE_MANAGER
+}

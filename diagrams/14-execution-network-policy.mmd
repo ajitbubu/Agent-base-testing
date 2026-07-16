@@ -1,0 +1,6 @@
+flowchart TB
+  Pod[Restricted execution pod] -. denied .-> Internet
+  Pod -->|optional DNS| DNS[Cluster DNS]
+  Pod -->|explicit CIDR + port| Target[Approved target]
+  Pod -->|explicit endpoint| Artifacts[Artifact service]
+  Ingress[All ingress] -. denied .-> Pod

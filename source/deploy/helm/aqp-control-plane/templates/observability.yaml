@@ -1,0 +1,76 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: { name: aqp-execution-alerts }
+spec:
+  groups:
+    - name: aqp.execution
+      rules:
+        - alert: AqpRunnerOffline
+          expr: aqp_runners_available == 0
+          for: 10m
+          labels: { severity: warning }
+        - alert: AqpExcessiveJobFailures
+          expr: aqp_failed_jobs_hour > 10
+          for: 5m
+          labels: { severity: warning }
+        - alert: AqpPodFailures
+          expr: aqp_pod_failures_hour > 5
+          for: 5m
+          labels: { severity: warning }
+        - alert: AqpExecutionBacklog
+          expr: aqp_pending_jobs > 100
+          for: 10m
+          labels: { severity: warning }
+        - alert: AqpExpiredSecrets
+          expr: aqp_secrets_expired > 0
+          for: 5m
+          labels: { severity: warning }
+        - alert: AqpOverdueSecretRotation
+          expr: aqp_secret_rotations_overdue > 0
+          for: 1h
+          labels: { severity: warning }
+        - alert: AqpMaskingFailure
+          expr: increase(aqp_masking_failures[5m]) > 0
+          labels: { severity: critical }
+        - alert: AqpAuditChainIntegrityFailure
+          expr: aqp_audit_integrity_failures > 0
+          labels: { severity: critical }
+        - alert: AqpRetentionBacklog
+          expr: aqp_retention_backlog > 100
+          for: 30m
+          labels: { severity: warning }
+        - alert: AqpLegalHoldEnforcementFailure
+          expr: increase(aqp_legal_hold_enforcement_failures[5m]) > 0
+          labels: { severity: critical }
+        - alert: AqpFastErrorBudgetBurn
+          expr: aqp_slo_burn_rate_1h > 14 and aqp_slo_burn_rate_5m > 14
+          for: 2m
+          labels: { severity: critical }
+          annotations: { runbook: "docs/09-devops/slo-error-budget-runbook.md" }
+        - alert: AqpSlowErrorBudgetBurn
+          expr: aqp_slo_burn_rate_6h > 2 and aqp_slo_burn_rate_3d > 2
+          for: 30m
+          labels: { severity: warning }
+        - alert: AqpRegionalReplicationLag
+          expr: aqp_regional_replication_lag_seconds > 900
+          for: 5m
+          labels: { severity: critical }
+        - alert: AqpCapacityHeadroomLow
+          expr: aqp_capacity_utilization_percent > 70
+          for: 15m
+          labels: { severity: warning }
+        - alert: AqpCostAnomaly
+          expr: aqp_cost_hourly > 1.5 * avg_over_time(aqp_cost_hourly[7d])
+          for: 30m
+          labels: { severity: warning }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aqp-execution-dashboard
+  labels: { grafana_dashboard: "1" }
+data:
+  execution-capacity.json: |
+    {"title":"AQP Production Operations","panels":[{"type":"timeseries","title":"Regional API latency","targets":[{"expr":"histogram_quantile(0.95, sum by (le,region) (rate(http_request_duration_seconds_bucket[5m])))"}]},{"type":"timeseries","title":"SLO burn rate","targets":[{"expr":"aqp_slo_burn_rate_1h"}]},{"type":"timeseries","title":"Pending jobs by region","targets":[{"expr":"sum by (region) (aqp_pending_jobs)"}]},{"type":"stat","title":"Available runners","targets":[{"expr":"aqp_runners_available"}]},{"type":"timeseries","title":"Replication lag","targets":[{"expr":"aqp_regional_replication_lag_seconds"}]},{"type":"timeseries","title":"Capacity utilization","targets":[{"expr":"aqp_capacity_utilization_percent"}]},{"type":"timeseries","title":"Cost by engine and region","targets":[{"expr":"sum by (engine,region) (aqp_cost_hourly)"}]},{"type":"stat","title":"Audit integrity failures","targets":[{"expr":"aqp_audit_integrity_failures"}]}],"schemaVersion":39}
+{{- end }}

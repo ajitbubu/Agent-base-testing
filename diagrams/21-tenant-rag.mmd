@@ -1,0 +1,10 @@
+sequenceDiagram
+  participant S as Project service
+  participant V as Tenant vector store
+  participant DB as PostgreSQL + pgvector
+  S->>V: query + trusted org/project + classifications
+  V->>DB: WHERE org AND project AND ACTIVE AND classification
+  DB-->>V: nearest permitted chunks
+  V->>V: Delimit chunks as untrusted data
+  V-->>S: content + source metadata + score
+  note over V,DB: No cross-tenant candidate set exists before similarity ranking

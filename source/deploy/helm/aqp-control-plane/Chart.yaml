@@ -1,0 +1,6 @@
+apiVersion: v2
+name: aqp-control-plane
+description: API Quality Platform control plane and isolated execution controller
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

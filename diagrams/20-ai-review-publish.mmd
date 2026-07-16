@@ -1,0 +1,12 @@
+stateDiagram-v2
+  [*] --> QUEUED
+  QUEUED --> RUNNING: controller claims
+  RUNNING --> FAILED: gateway or validation failure
+  RUNNING --> PENDING_REVIEW: validated candidate
+  PENDING_REVIEW --> APPROVED: authorized human
+  PENDING_REVIEW --> REJECTED: authorized human
+  PENDING_REVIEW --> REVISED: human edits
+  REVISED --> PENDING_REVIEW: resubmit
+  APPROVED --> PUBLISHED: explicit publish permission
+  PUBLISHED --> ARCHIVED
+  note right of PUBLISHED: Creates immutable test version; never executes it

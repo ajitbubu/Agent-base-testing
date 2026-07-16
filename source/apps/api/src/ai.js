@@ -1,30 +1,6 @@
-export class MockAiProvider {
-  async generateTests({ operation }) {
-    return {
-      provider: "mock",
-      warning: "Mock provider used. Review generated tests before execution.",
-      tests: [
-        {
-          name: `${operation.method || "GET"} ${operation.path || "/resource"} - successful response`,
-          rationale: "Validates the expected successful response and response-time baseline.",
-          assertions: [
-            { type: "status", operator: "equals", expected: 200 },
-            { type: "response_time", operator: "less_than", expected: 3000 }
-          ]
-        },
-        {
-          name: `${operation.method || "GET"} ${operation.path || "/resource"} - unauthorized`,
-          rationale: "Validates that missing or invalid credentials are rejected.",
-          assertions: [
-            { type: "status", operator: "equals", expected: 401 }
-          ]
-        }
-      ]
-    };
-  }
-}
-
-export function getAiProvider() {
-  // Add an OpenAI provider only after secure credential setup.
-  return new MockAiProvider();
+// Backward-compatible privacy helper. Provider invocation lives exclusively in AiGateway.
+export function prepareAiContext(input, { maskingEngine, policy = {} } = {}) {
+  if (policy.externalAiEnabled === false) return { allowed: false, reason: "EXTERNAL_AI_DISABLED", metadata: { policyDecision: "DENY" } };
+  const safe = maskingEngine.forAi(input, { prohibitedFields: policy.prohibitedFields || [] });
+  return { allowed: true, context: safe, metadata: { policyDecision: "ALLOW", modelRoute: policy.privateModelRoute || "mock-local", region: policy.region || "local", promptVersion: policy.promptVersion || "v1" } };
 }

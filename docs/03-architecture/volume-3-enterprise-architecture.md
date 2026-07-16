@@ -1,5 +1,9 @@
 # Volume 3 - Enterprise Architecture
 
+## Multi-engine execution layer
+
+The control plane resolves an approved engine version and snapshots its protocol, digest, compatibility, policy, and tenant context. PostgreSQL owns durable state, Redis notifies, the controller leases compatible workers, and isolated workers normalize results. Protocol/plugin adapters do not gain control-plane database access.
+
 ## Architecture style
 
 Use a modular control-plane application initially, with a separately deployable execution controller and worker plane. Extract services when throughput, security isolation, or team ownership justifies it.
@@ -56,3 +60,6 @@ Every tenant-owned row, cache key, object, queue message, and log event must car
 ## Architecture diagrams
 
 See `diagrams/01-system-context.mmd` through `diagrams/08-ci-cd-flow.mmd`.
+# Milestone 8 regional and administrative architecture
+
+Production is organized as active-passive regional cells. The home-region policy is authoritative for control-plane writes and constrains execution, AI, artifacts, backups, and runners. Health-based failover may select only a pre-permitted region. Tenant and platform administration APIs use separate deployments and role systems. PostgreSQL remains the durable source for execution, policy, audit, entitlement, metering, and recovery evidence; regional Redis queues carry identifiers only. See `source/docs/PRODUCTION_ARCHITECTURE.md` and `source/docs/MULTI_REGION_DR.md`.

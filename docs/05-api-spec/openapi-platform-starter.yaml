@@ -2,15 +2,124 @@ openapi: 3.1.0
 info:
   title: API Quality Platform API
   version: 0.1.0
+security:
+  - oidcBearer: []
+  - serviceToken: []
+components:
+  securitySchemes:
+    oidcBearer:
+      type: openIdConnect
+      openIdConnectUrl: https://identity.example/.well-known/openid-configuration
+      description: Verified OIDC access token containing the configured tenant claim.
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: AQP service token
 servers:
   - url: https://api.example.com/v1
 paths:
+  /health:
+    get:
+      security: []
+      operationId: health
+      responses:
+        '200': { description: Service health }
   /projects:
     get:
       operationId: listProjects
       responses:
         '200':
           description: Project collection
+  /api/test-runs:
+    post:
+      operationId: createTestRun
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        '202': { description: Durable execution queued }
+        '401': { description: Authentication required }
+        '403': { description: Execution permission or quota denied }
+  /api/test-runs/{runId}:
+    get:
+      operationId: getTestRun
+      parameters: [{ in: path, name: runId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Persisted run state }, '404': { description: Run not found in tenant } }
+  /api/test-runs/{runId}/cancel:
+    post:
+      operationId: cancelTestRun
+      parameters: [{ in: path, name: runId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Run canceled }, '403': { description: Execution permission required }, '404': { description: Run not found in tenant } }
+  /api/test-runs/{runId}/events:
+    get:
+      operationId: streamTestRunEvents
+      parameters: [{ in: path, name: runId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Server-Sent Events stream } }
+  /api/projects/{projectId}/test-runs:
+    get:
+      operationId: listProjectTestRuns
+      parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Tenant-filtered project runs } }
+  /api/workers:
+    get:
+      operationId: listWorkers
+      responses: { '200': { description: Worker registrations and health } }
+  /api/execution/health:
+    get:
+      operationId: executionHealth
+      responses: { '200': { description: Queue depth and healthy-worker counts } }
+  /api/runners/registration-tokens:
+    post:
+      operationId: createRunnerRegistrationToken
+      responses: { '201': { description: Single-use runner registration credential }, '403': { description: Organization administrator required } }
+  /api/runners/register:
+    post:
+      security: []
+      operationId: registerRunner
+      responses: { '201': { description: Persistent runner identity issued }, '401': { description: Registration token invalid or expired } }
+  /api/runners:
+    get:
+      operationId: listRunners
+      responses: { '200': { description: Tenant-scoped runner collection } }
+  /api/runners/{runnerId}:
+    get:
+      operationId: getRunner
+      parameters: [{ in: path, name: runnerId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Runner configuration }, '404': { description: Runner not found in tenant } }
+    patch:
+      operationId: updateRunner
+      parameters: [{ in: path, name: runnerId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Runner updated }, '403': { description: Organization administrator required } }
+  /api/runners/{runnerId}/revoke:
+    post:
+      operationId: revokeRunner
+      parameters: [{ in: path, name: runnerId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Runner and credentials revoked } }
+  /api/runners/{runnerId}/rotate-credential:
+    post:
+      operationId: rotateRunnerCredential
+      parameters: [{ in: path, name: runnerId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Replacement credential returned once } }
+  /api/execution-pools:
+    get: { operationId: listExecutionPools, responses: { '200': { description: Authorized execution pools } } }
+    post: { operationId: createExecutionPool, responses: { '201': { description: Tenant execution pool created } } }
+  /api/execution-pools/{poolId}:
+    patch:
+      operationId: updateExecutionPool
+      parameters: [{ in: path, name: poolId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Pool updated } }
+  /api/test-runs/{runId}/artifacts:
+    get:
+      operationId: listRunArtifacts
+      parameters: [{ in: path, name: runId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Integrity-verified artifact metadata } }
+  /api/test-runs/{runId}/effective-policy:
+    get:
+      operationId: getRunEffectivePolicy
+      parameters: [{ in: path, name: runId, required: true, schema: { type: string } }]
+      responses: { '200': { description: Immutable image and egress policy } }
   /test-suites/{suiteId}/runs:
     post:
       operationId: startTestSuiteRun
@@ -26,3 +135,422 @@ paths:
       responses:
         '202':
           description: Execution accepted
+  /api/secrets:
+    get:
+      operationId: listSecretReferences
+      description: Lists tenant-filtered reference metadata. Never returns secret values.
+      x-required-permission: secret:metadata:read
+      responses: { '200': { description: Secret reference inventory }, '403': { description: Permission denied } }
+    post:
+      operationId: createSecretReference
+      description: Registers a provider-native reference; organization scope comes from the verified token.
+      x-required-permission: secret:create
+      responses: { '201': { description: Reference created }, '400': { description: Invalid provider reference } }
+  /api/secrets/validate-reference:
+    post:
+      operationId: validateSecretReference
+      x-required-permission: secret:create
+      responses: { '200': { description: Provider reference validation result } }
+  /api/secrets/{secretId}:
+    parameters: [{ in: path, name: secretId, required: true, schema: { type: string } }]
+    get: { operationId: getSecretReference, x-required-permission: 'secret:metadata:read', responses: { '200': { description: Reference metadata }, '404': { description: Not found in tenant } } }
+    patch: { operationId: updateSecretReference, x-required-permission: 'secret:update', responses: { '200': { description: Metadata updated } } }
+    delete: { operationId: deleteSecretReference, x-required-permission: 'secret:delete', responses: { '204': { description: Reference deleted }, '400': { description: Active dependencies block deletion } } }
+  /api/secrets/{secretId}/rotate:
+    post: { operationId: rotateSecret, x-required-permission: 'secret:rotate', parameters: [{ in: path, name: secretId, required: true, schema: { type: string } }], responses: { '202': { description: Provider-native rotation completed or scheduled } } }
+  /api/secrets/{secretId}/disable:
+    post: { operationId: disableSecret, x-required-permission: 'secret:revoke', parameters: [{ in: path, name: secretId, required: true, schema: { type: string } }], responses: { '200': { description: Secret disabled } } }
+  /api/secrets/{secretId}/revoke:
+    post: { operationId: revokeSecret, x-required-permission: 'secret:revoke', parameters: [{ in: path, name: secretId, required: true, schema: { type: string } }], responses: { '200': { description: Secret revoked } } }
+  /api/secrets/{secretId}/access-history:
+    get: { operationId: getSecretAccessHistory, x-required-permission: 'secret:access-history:read', parameters: [{ in: path, name: secretId, required: true, schema: { type: string } }], responses: { '200': { description: Value-free access history } } }
+  /api/audit/events:
+    get: { operationId: listAuditEvents, x-required-permission: 'audit:read', responses: { '200': { description: Tenant-scoped append-only audit events } } }
+  /api/audit/events/{eventId}:
+    get: { operationId: getAuditEvent, x-required-permission: 'audit:read', parameters: [{ in: path, name: eventId, required: true, schema: { type: integer } }], responses: { '200': { description: Audit event }, '404': { description: Not found in tenant } } }
+  /api/audit/integrity:
+    get: { operationId: getAuditIntegrity, x-required-permission: 'audit:read', responses: { '200': { description: Latest chain verification status } } }
+  /api/audit/integrity/verify:
+    post: { operationId: verifyAuditIntegrity, x-required-permission: 'audit:verify', responses: { '200': { description: Verification result and failure location } } }
+  /api/audit/export:
+    post: { operationId: exportAudit, x-required-permission: 'audit:export', responses: { '200': { description: Hash-manifested audit export } } }
+  /api/test-runs/{runId}/evidence:
+    get: { operationId: getRunEvidence, x-required-permission: 'evidence:read', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '200': { description: Evidence bundle metadata } } }
+  /api/test-runs/{runId}/evidence/generate:
+    post: { operationId: generateRunEvidence, x-required-permission: 'evidence:generate', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '201': { description: Masked evidence bundle generated } } }
+  /api/evidence/{bundleId}:
+    get: { operationId: getEvidenceBundle, x-required-permission: 'evidence:read', parameters: [{ in: path, name: bundleId, required: true, schema: { type: string } }], responses: { '200': { description: Bundle metadata } } }
+  /api/evidence/{bundleId}/manifest:
+    get: { operationId: getEvidenceManifest, x-required-permission: 'evidence:read', parameters: [{ in: path, name: bundleId, required: true, schema: { type: string } }], responses: { '200': { description: Artifact hash manifest } } }
+  /api/evidence/{bundleId}/verify:
+    post: { operationId: verifyEvidenceBundle, x-required-permission: 'evidence:read', parameters: [{ in: path, name: bundleId, required: true, schema: { type: string } }], responses: { '200': { description: Manifest, artifact, and signature verification result } } }
+  /api/evidence/{bundleId}/download:
+    get: { operationId: downloadEvidenceBundle, description: Every download is audit logged., x-required-permission: 'evidence:download', parameters: [{ in: path, name: bundleId, required: true, schema: { type: string } }], responses: { '200': { description: Masked JSON evidence archive } } }
+  /api/retention/policies:
+    get: { operationId: listRetentionPolicies, x-required-permission: 'retention:read', responses: { '200': { description: Tenant policies } } }
+    post: { operationId: createRetentionPolicy, x-required-permission: 'retention:manage', responses: { '201': { description: Policy created } } }
+  /api/retention/policies/{policyId}:
+    patch: { operationId: updateRetentionPolicy, x-required-permission: 'retention:manage', parameters: [{ in: path, name: policyId, required: true, schema: { type: string } }], responses: { '200': { description: Policy updated and audited } } }
+  /api/retention/policies/{policyId}/assign:
+    post: { operationId: assignRetentionPolicy, x-required-permission: 'retention:manage', parameters: [{ in: path, name: policyId, required: true, schema: { type: string } }], responses: { '201': { description: Resource assignment created } } }
+  /api/retention/evaluate:
+    post: { operationId: evaluateRetention, x-required-permission: 'retention:manage', responses: { '202': { description: Evaluation and deletion queue summary } } }
+  /api/retention/jobs:
+    get: { operationId: listRetentionJobs, x-required-permission: 'retention:read', responses: { '200': { description: Tenant deletion queue } } }
+  /api/legal-holds:
+    post: { operationId: createLegalHold, x-required-permission: 'legal-hold:manage', responses: { '201': { description: Hold created; retention deletion is overridden } } }
+  /api/legal-holds/{holdId}:
+    patch: { operationId: updateLegalHold, x-required-permission: 'legal-hold:manage', parameters: [{ in: path, name: holdId, required: true, schema: { type: string } }], responses: { '200': { description: Hold updated } } }
+  /api/legal-holds/{holdId}/release:
+    post: { operationId: releaseLegalHold, x-required-permission: 'legal-hold:manage', parameters: [{ in: path, name: holdId, required: true, schema: { type: string } }], responses: { '200': { description: Hold released and audited } } }
+  /api/deletion-certificates:
+    get: { operationId: listDeletionCertificates, x-required-permission: 'retention:read', responses: { '200': { description: Hashed deletion certificates } } }
+  /api/compliance/frameworks:
+    get: { operationId: listComplianceFrameworks, x-required-permission: 'compliance:read', responses: { '200': { description: Evidence mapping frameworks; not certifications } } }
+  /api/compliance/frameworks/{frameworkId}/controls:
+    get: { operationId: listComplianceControls, x-required-permission: 'compliance:read', parameters: [{ in: path, name: frameworkId, required: true, schema: { type: string } }], responses: { '200': { description: Framework controls } } }
+  /api/compliance/mappings:
+    get: { operationId: listControlMappings, x-required-permission: 'compliance:read', responses: { '200': { description: Platform capability-to-control mappings } } }
+  /api/compliance/reports:
+    post: { operationId: generateComplianceReport, x-required-permission: 'compliance:report', responses: { '201': { description: Evidence report with non-certification disclaimer } } }
+  /api/compliance/reports/{reportId}:
+    get: { operationId: getComplianceReport, x-required-permission: 'compliance:read', parameters: [{ in: path, name: reportId, required: true, schema: { type: string } }], responses: { '200': { description: Tenant-scoped evidence report } } }
+  /api/ai/providers:
+    get: { operationId: listAiProviders, x-required-permission: 'ai:provider:manage', responses: { '200': { description: Provider metadata; credential values are never returned } } }
+    post: { operationId: createAiProvider, x-required-permission: 'ai:provider:manage', responses: { '201': { description: Tenant provider configuration with secret reference created } } }
+  /api/ai/providers/{providerId}:
+    patch: { operationId: updateAiProvider, x-required-permission: 'ai:provider:manage', parameters: [{ in: path, name: providerId, required: true, schema: { type: string } }], responses: { '200': { description: Tenant provider updated }, '404': { description: Provider not found in tenant } } }
+  /api/ai/providers/{providerId}/health:
+    post: { operationId: checkAiProviderHealth, x-required-permission: 'ai:provider:manage', parameters: [{ in: path, name: providerId, required: true, schema: { type: string } }], responses: { '200': { description: Sanitized provider health } } }
+  /api/ai/providers/{providerId}/health-check:
+    post: { operationId: checkAiProviderHealthCanonical, x-required-permission: 'ai:provider:manage', parameters: [{ in: path, name: providerId, required: true, schema: { type: string } }], responses: { '200': { description: Sanitized provider health } } }
+  /api/ai/models:
+    get: { operationId: listAiModels, x-required-permission: 'ai:recommendation:read', responses: { '200': { description: Policy-visible model catalog } } }
+  /api/ai/policies:
+    get: { operationId: listAiPolicies, x-required-permission: 'ai:policy:manage', responses: { '200': { description: Tenant AI policies } } }
+    post: { operationId: createAiPolicy, x-required-permission: 'ai:policy:manage', responses: { '201': { description: Deny-by-default AI policy created } } }
+  /api/ai/policies/{policyId}:
+    patch: { operationId: updateAiPolicy, x-required-permission: 'ai:policy:manage', parameters: [{ in: path, name: policyId, required: true, schema: { type: string } }], responses: { '200': { description: Tenant AI policy updated } } }
+  /api/ai/test-generations:
+    post:
+      operationId: createAiTestGeneration
+      x-required-permission: 'ai:generate'
+      parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string } }]
+      responses: { '202': { description: Durable generation queued; no test is executed or published }, '403': { description: Policy, permission, quota, or safety denial } }
+  /api/ai/test-generations/{generationId}:
+    get: { operationId: getAiTestGeneration, x-required-permission: 'ai:recommendation:read', parameters: [{ in: path, name: generationId, required: true, schema: { type: string } }], responses: { '200': { description: Durable generation status }, '404': { description: Not found in tenant } } }
+  /api/ai/test-generations/{generationId}/cancel:
+    post: { operationId: cancelAiTestGeneration, x-required-permission: 'ai:generate', parameters: [{ in: path, name: generationId, required: true, schema: { type: string } }], responses: { '200': { description: Cancellation requested } } }
+  /api/ai/test-generations/{generationId}/regenerate:
+    post: { operationId: regenerateAiTests, x-required-permission: 'ai:generate', parameters: [{ in: path, name: generationId, required: true, schema: { type: string } }], responses: { '202': { description: New versioned generation queued } } }
+  /api/ai/test-generations/{generationId}/submit-review:
+    post: { operationId: submitAiGenerationForReview, x-required-permission: 'ai:generate', parameters: [{ in: path, name: generationId, required: true, schema: { type: string } }], responses: { '200': { description: Valid candidates submitted for human review } } }
+  /api/ai/reviews:
+    get: { operationId: listAiReviews, x-required-permission: 'ai:review', responses: { '200': { description: Tenant and project scoped review queue } } }
+  /api/ai/reviews/{reviewId}:
+    get: { operationId: getAiReview, x-required-permission: 'ai:review', parameters: [{ in: path, name: reviewId, required: true, schema: { type: string } }], responses: { '200': { description: Candidate, risk, and current version } } }
+  /api/ai/reviews/{reviewId}/approve:
+    post: { operationId: approveAiReview, x-required-permission: 'ai:review', parameters: [{ in: path, name: reviewId, required: true, schema: { type: string } }], responses: { '200': { description: Candidate approved but not published } } }
+  /api/ai/reviews/{reviewId}/reject:
+    post: { operationId: rejectAiReview, x-required-permission: 'ai:review', parameters: [{ in: path, name: reviewId, required: true, schema: { type: string } }], responses: { '200': { description: Candidate rejected with rationale } } }
+  /api/ai/reviews/{reviewId}/revise:
+    post: { operationId: reviseAiReview, x-required-permission: 'ai:review', parameters: [{ in: path, name: reviewId, required: true, schema: { type: string } }], responses: { '200': { description: Human revision stored as a new immutable candidate version } } }
+  /api/ai/reviews/{reviewId}/publish:
+    post: { operationId: publishAiReview, x-required-permission: 'ai:publish', parameters: [{ in: path, name: reviewId, required: true, schema: { type: string } }], responses: { '201': { description: Approved candidate published as an immutable test version; not executed } } }
+  /api/ai/reviews/{reviewId}/rollback:
+    post: { operationId: rollbackAiReviewVersion, x-required-permission: 'ai:review', parameters: [{ in: path, name: reviewId, required: true, schema: { type: string } }], responses: { '200': { description: Prior candidate restored as a new immutable revision } } }
+  /api/test-runs/{runId}/ai-analysis:
+    post: { operationId: analyzeFailedRun, x-required-permission: 'ai:analyze', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '202': { description: Evidence-grounded classification and hypotheses } } }
+    get: { operationId: getRunAiAnalysis, x-required-permission: 'ai:recommendation:read', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '200': { description: Persisted analysis with evidence references and confidence } } }
+  /api/projects/{projectId}/coverage-analysis:
+    post: { operationId: analyzeProjectCoverage, x-required-permission: 'ai:analyze', parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }], responses: { '202': { description: Deterministic weighted coverage snapshot and findings } } }
+  /api/projects/{projectId}/coverage:
+    get: { operationId: getProjectCoverage, x-required-permission: 'ai:recommendation:read', parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }], responses: { '200': { description: Latest project coverage snapshot } } }
+  /api/api-definitions/{definitionId}/impact-analysis:
+    post: { operationId: analyzeSchemaImpact, x-required-permission: 'ai:analyze', parameters: [{ in: path, name: definitionId, required: true, schema: { type: string } }], responses: { '202': { description: Structural diff, breaking changes, and impacted tests } } }
+    get: { operationId: getSchemaImpact, x-required-permission: 'ai:recommendation:read', parameters: [{ in: path, name: definitionId, required: true, schema: { type: string } }], responses: { '200': { description: Persisted tenant-scoped impact analyses } } }
+  /api/projects/{projectId}/maintenance-recommendations:
+    get: { operationId: listMaintenanceRecommendations, x-required-permission: 'ai:recommendation:read', parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }], responses: { '200': { description: Evidence-backed advisory maintenance recommendations } } }
+  /api/projects/{projectId}/synthetic-data:
+    post: { operationId: generateSyntheticData, x-required-permission: 'ai:generate', parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }], responses: { '200': { description: Seeded schema-shaped synthetic fixture } } }
+  /api/ai/usage:
+    get: { operationId: listAiUsage, x-required-permission: 'ai:usage:read', responses: { '200': { description: Tenant-scoped token, route, and cost metadata } } }
+  /api/ai/costs:
+    get: { operationId: getAiCosts, x-required-permission: 'ai:usage:read', responses: { '200': { description: Tenant-scoped usage and cost totals } } }
+  /api/ai/evaluations:
+    post: { operationId: runAiEvaluation, x-required-permission: 'ai:evaluate', responses: { '202': { description: Versioned safety and quality evaluation completed } } }
+    get: { operationId: listAiEvaluations, x-required-permission: 'ai:evaluate', responses: { '200': { description: Tenant evaluation history } } }
+  /api/ai/evaluations/{evaluationId}:
+    get: { operationId: getAiEvaluation, x-required-permission: 'ai:evaluate', parameters: [{ in: path, name: evaluationId, required: true, schema: { type: string } }], responses: { '200': { description: Evaluation run and per-case results }, '404': { description: Not found in tenant } } }
+  /api/ai/feedback:
+    post: { operationId: createAiFeedback, x-required-permission: 'ai:recommendation:read', responses: { '201': { description: Human feedback recorded without online model training } } }
+  /api/projects/{projectId}/retrieval-documents:
+    post: { operationId: indexRetrievalDocument, x-required-permission: 'ai:retrieval:manage', parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }], responses: { '201': { description: Classified tenant document chunked and indexed } } }
+  /api/projects/{projectId}/retrieval-query:
+    post: { operationId: queryTenantRetrieval, x-required-permission: 'ai:generate', parameters: [{ in: path, name: projectId, required: true, schema: { type: string } }], responses: { '200': { description: Tenant-filtered and classification-filtered retrieval results } } }
+  /api/test-engines:
+    get: { operationId: listTestEngines, x-required-permission: 'engine:read', responses: { '200': { description: Tenant-visible approved engine registry } } }
+    post: { operationId: createTestEngine, x-required-permission: 'engine:manage', responses: { '201': { description: Engine and pending version registered } } }
+  /api/test-engines/{engineId}:
+    get: { operationId: getTestEngine, x-required-permission: 'engine:read', parameters: [{ in: path, name: engineId, required: true, schema: { type: string } }], responses: { '200': { description: Engine versions and approvals }, '404': { description: Engine not visible } } }
+    patch: { operationId: updateTestEngine, x-required-permission: 'engine:manage', parameters: [{ in: path, name: engineId, required: true, schema: { type: string } }], responses: { '200': { description: Engine metadata updated } } }
+  /api/test-engines/{engineId}/approve:
+    post: { operationId: approveTestEngine, x-required-permission: 'engine:approve', parameters: [{ in: path, name: engineId, required: true, schema: { type: string } }], responses: { '200': { description: Signed scanned immutable version approved }, '409': { description: Approval prerequisites not met } } }
+  /api/test-engines/{engineId}/revoke:
+    post: { operationId: revokeTestEngine, x-required-permission: 'engine:approve', parameters: [{ in: path, name: engineId, required: true, schema: { type: string } }], responses: { '200': { description: Registry approval revoked } } }
+  /api/contracts:
+    get: { operationId: listContracts, x-required-permission: 'contract:read', responses: { '200': { description: Project contract catalog } } }
+    post: { operationId: createContract, x-required-permission: 'contract:write', responses: { '201': { description: Contract created } } }
+  /api/contracts/{contractId}:
+    get: { operationId: getContract, x-required-permission: 'contract:read', parameters: [{ in: path, name: contractId, required: true, schema: { type: string } }], responses: { '200': { description: Tenant-scoped contract }, '404': { description: Contract not found in tenant } } }
+  /api/contracts/{contractId}/publish:
+    post: { operationId: publishContract, x-required-permission: 'contract:write', parameters: [{ in: path, name: contractId, required: true, schema: { type: string } }], responses: { '201': { description: Immutable version published } } }
+  /api/contracts/{contractId}/verify:
+    post: { operationId: verifyContract, x-required-permission: 'contract:verify', parameters: [{ in: path, name: contractId, required: true, schema: { type: string } }], responses: { '202': { description: Provider verification queued } } }
+  /api/contracts/{contractId}/verifications:
+    get: { operationId: listContractVerifications, x-required-permission: 'contract:read', parameters: [{ in: path, name: contractId, required: true, schema: { type: string } }], responses: { '200': { description: Verification matrix evidence } } }
+  /api/api-definitions/{definitionId}/breaking-change-analysis:
+    post: { operationId: analyzeBreakingChanges, x-required-permission: 'contract:verify', parameters: [{ in: path, name: definitionId, required: true, schema: { type: string } }], responses: { '200': { description: Deterministic compatibility findings } } }
+  /api/security/scans:
+    post: { operationId: createSecurityScan, x-required-permission: 'security:scan', parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string } }], responses: { '202': { description: Authorized safe scan queued }, '403': { description: Target or production policy denied } } }
+  /api/security/scans/{scanId}:
+    get: { operationId: getSecurityScan, x-required-permission: 'security:finding:read', parameters: [{ in: path, name: scanId, required: true, schema: { type: string } }], responses: { '200': { description: Scan status }, '404': { description: Scan not found in tenant } } }
+  /api/security/findings:
+    get: { operationId: listSecurityFindings, x-required-permission: 'security:finding:read', responses: { '200': { description: Filtered project findings } } }
+  /api/security/findings/{findingId}:
+    get: { operationId: getSecurityFinding, x-required-permission: 'security:finding:read', parameters: [{ in: path, name: findingId, required: true, schema: { type: string } }], responses: { '200': { description: Normalized finding and evidence } } }
+  /api/security/findings/{findingId}/triage:
+    post: { operationId: triageSecurityFinding, x-required-permission: 'security:finding:triage', parameters: [{ in: path, name: findingId, required: true, schema: { type: string } }], responses: { '200': { description: Finding state and ownership updated } } }
+  /api/security/findings/{findingId}/suppress:
+    post: { operationId: suppressSecurityFinding, x-required-permission: 'security:risk:accept', parameters: [{ in: path, name: findingId, required: true, schema: { type: string } }], responses: { '201': { description: Expiring audited suppression created } } }
+  /api/security/findings/{findingId}/accept-risk:
+    post: { operationId: acceptSecurityRisk, x-required-permission: 'security:risk:accept', parameters: [{ in: path, name: findingId, required: true, schema: { type: string } }], responses: { '200': { description: Risk acceptance audited } } }
+  /api/security/findings/{findingId}/verify-remediation:
+    post: { operationId: verifySecurityRemediation, x-required-permission: 'security:finding:triage', parameters: [{ in: path, name: findingId, required: true, schema: { type: string } }], responses: { '200': { description: Remediation verified } } }
+  /api/performance/tests:
+    post: { operationId: createPerformanceTest, x-required-permission: 'performance:write', responses: { '201': { description: Bounded load scenario created } } }
+  /api/performance/runs:
+    post: { operationId: createPerformanceRun, x-required-permission: 'performance:execute', parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string } }], responses: { '202': { description: Performance run queued } } }
+  /api/performance/runs/{runId}:
+    get: { operationId: getPerformanceRun, x-required-permission: 'performance:read', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '200': { description: Performance run state } } }
+  /api/performance/runs/{runId}/metrics:
+    get: { operationId: getPerformanceMetrics, x-required-permission: 'performance:read', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '200': { description: PostgreSQL summary and external raw-metrics reference } } }
+  /api/performance/runs/{runId}/compare:
+    post: { operationId: comparePerformanceRun, x-required-permission: 'performance:read', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '200': { description: Baseline regression comparison } } }
+  /api/performance/baselines:
+    get: { operationId: listPerformanceBaselines, x-required-permission: 'performance:read', responses: { '200': { description: Project baselines } } }
+    post: { operationId: createPerformanceBaseline, x-required-permission: 'performance:baseline', responses: { '201': { description: Reviewed summary promoted to baseline } } }
+  /api/graphql/schemas/import:
+    post: { operationId: importGraphqlSchema, x-required-permission: 'graphql:write', responses: { '201': { description: Immutable GraphQL schema version imported } } }
+  /api/graphql/schemas:
+    get: { operationId: listGraphqlSchemas, x-required-permission: 'graphql:read', responses: { '200': { description: Project GraphQL schema catalog } } }
+  /api/graphql/schemas/{schemaId}:
+    get: { operationId: getGraphqlSchema, x-required-permission: 'graphql:read', parameters: [{ in: path, name: schemaId, required: true, schema: { type: string } }], responses: { '200': { description: Schema version history } } }
+  /api/graphql/schemas/{schemaId}/diff:
+    post: { operationId: diffGraphqlSchema, x-required-permission: 'graphql:read', parameters: [{ in: path, name: schemaId, required: true, schema: { type: string } }], responses: { '200': { description: Breaking schema changes } } }
+  /api/graphql/tests/generate:
+    post: { operationId: generateGraphqlTests, x-required-permission: 'ai:generate', responses: { '202': { description: AI candidates queued for mandatory human review } } }
+  /api/messaging/connections:
+    get: { operationId: listMessagingConnections, x-required-permission: 'messaging:read', responses: { '200': { description: Connection metadata and secret references only } } }
+    post: { operationId: createMessagingConnection, x-required-permission: 'messaging:write', responses: { '201': { description: Kafka or RabbitMQ connection created } } }
+  /api/messaging/tests:
+    post: { operationId: createMessagingTest, x-required-permission: 'messaging:write', responses: { '201': { description: Bounded messaging test created } } }
+  /api/messaging/tests/{testId}/run:
+    post: { operationId: runMessagingTest, x-required-permission: 'messaging:execute', parameters: [{ in: path, name: testId, required: true, schema: { type: string } }, { in: header, name: Idempotency-Key, required: true, schema: { type: string } }], responses: { '202': { description: Messaging execution queued } } }
+  /api/database/connections:
+    get: { operationId: listDatabaseConnections, x-required-permission: 'database:read', responses: { '200': { description: Read-only connection metadata } } }
+    post: { operationId: createDatabaseConnection, x-required-permission: 'database:write', responses: { '201': { description: PostgreSQL reference created } } }
+  /api/database/query-templates:
+    post: { operationId: createDatabaseQueryTemplate, x-required-permission: 'database:write', responses: { '201': { description: SELECT-only bounded template created } } }
+  /api/database/query-templates/{templateId}/validate:
+    post: { operationId: validateDatabaseQueryTemplate, x-required-permission: 'database:validate', parameters: [{ in: path, name: templateId, required: true, schema: { type: string } }], responses: { '200': { description: Static safety validation } } }
+  /api/database/validations:
+    post: { operationId: executeDatabaseValidation, x-required-permission: 'database:validate', parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string } }], responses: { '202': { description: Read-only validation queued } } }
+  /api/quality-gates:
+    get: { operationId: listQualityGates, x-required-permission: 'quality-gate:read', responses: { '200': { description: Organization and project release profiles } } }
+    post: { operationId: createQualityGate, x-required-permission: 'quality-gate:manage', responses: { '201': { description: Deterministic gate profile created } } }
+  /api/quality-gates/{profileId}:
+    patch: { operationId: updateQualityGate, x-required-permission: 'quality-gate:manage', parameters: [{ in: path, name: profileId, required: true, schema: { type: string } }], responses: { '200': { description: Gate profile updated } } }
+  /api/quality-gates/{profileId}/evaluate:
+    post: { operationId: evaluateQualityGate, x-required-permission: 'quality-gate:evaluate', parameters: [{ in: path, name: profileId, required: true, schema: { type: string } }], responses: { '201': { description: Passed, warned, or failed result with evidence } } }
+  /api/quality-gate-runs/{runId}:
+    get: { operationId: getQualityGateRun, x-required-permission: 'quality-gate:read', parameters: [{ in: path, name: runId, required: true, schema: { type: string } }], responses: { '200': { description: Gate outcome and per-rule results } } }
+  /api/plugins:
+    get: { operationId: listPlugins, x-required-permission: 'plugin:read', responses: { '200': { description: Tenant-visible plugin manifests, versions, and approvals } } }
+    post: { operationId: registerPlugin, x-required-permission: 'plugin:manage', responses: { '201': { description: Immutable signed plugin version registered } } }
+  /api/plugins/versions/{versionId}/approve:
+    post: { operationId: approvePluginVersion, x-required-permission: 'plugin:approve', parameters: [{ in: path, name: versionId, required: true, schema: { type: string } }], responses: { '201': { description: Tenant or project plugin approval created } } }
+  /api/plugins/approvals/{approvalId}/revoke:
+    post: { operationId: revokePluginApproval, x-required-permission: 'plugin:approve', parameters: [{ in: path, name: approvalId, required: true, schema: { type: string } }], responses: { '200': { description: Plugin approval revoked } } }
+  /api/regions:
+    get: { operationId: listRegions, x-required-permission: 'region-policy:read', responses: { '200': { description: Available deployment regions } } }
+  /api/regions/health:
+    get: { operationId: listRegionHealth, x-required-permission: 'region-policy:read', responses: { '200': { description: Regional service and capacity health } } }
+  /api/organizations/{organizationId}/region-policy:
+    get: { operationId: getTenantRegionPolicy, x-required-permission: 'region-policy:read', parameters: [{ in: path, name: organizationId, required: true, schema: { type: string } }], responses: { '200': { description: Token-tenant regional policy }, '404': { description: Tenant not found in authenticated context } } }
+    patch: { operationId: updateTenantRegionPolicy, x-required-permission: 'region-policy:manage', parameters: [{ in: path, name: organizationId, required: true, schema: { type: string } }], responses: { '200': { description: Residency policy updated }, '400': { description: Home-region changes require migration } } }
+  /api/organizations/{organizationId}/region-migrations:
+    post: { operationId: createRegionMigration, x-required-permission: 'region-policy:manage', parameters: [{ in: path, name: organizationId, required: true, schema: { type: string } }], responses: { '202': { description: Audited dry-run-first migration created } } }
+  /api/subscription:
+    get: { operationId: getSubscription, x-required-permission: 'subscription:read', responses: { '200': { description: Tenant subscription metadata; no payment instrument } } }
+    post: { operationId: createSubscription, x-required-permission: 'subscription:manage', responses: { '201': { description: Configured provider-neutral subscription } } }
+    patch: { operationId: updateSubscription, x-required-permission: 'subscription:manage', responses: { '200': { description: Subscription configuration updated } } }
+  /api/subscription/entitlements:
+    get: { operationId: getEffectiveEntitlements, x-required-permission: 'subscription:read', responses: { '200': { description: Effective plan and tenant overrides } } }
+  /api/subscription/usage:
+    get: { operationId: getSubscriptionUsage, x-required-permission: 'usage:read', responses: { '200': { description: Reproducible tenant usage aggregates } } }
+  /api/subscription/invoices:
+    get: { operationId: listTenantInvoices, x-required-permission: 'subscription:read', responses: { '200': { description: Tenant-filtered invoices } } }
+  /api/subscription/invoices/{invoiceId}:
+    get: { operationId: getTenantInvoice, x-required-permission: 'subscription:read', parameters: [{ in: path, name: invoiceId, required: true, schema: { type: string } }], responses: { '200': { description: Invoice and items }, '404': { description: Invoice not found in tenant } } }
+  /api/billing/webhooks/{provider}:
+    post: { security: [], operationId: receiveBillingWebhook, x-signature-required: true, parameters: [{ in: path, name: provider, required: true, schema: { type: string } }, { in: header, name: X-Provider-Event-Id, required: true, schema: { type: string } }, { in: header, name: X-Billing-Signature, required: true, schema: { type: string } }], responses: { '202': { description: Signed idempotent event accepted }, '401': { description: Signature invalid } } }
+  /api/billing/reconcile:
+    post: { operationId: reconcileBilling, x-required-platform-permission: 'platform:billing:manage', responses: { '202': { description: Tenant-scoped immutable usage records recalculated into a checksummed aggregate and audited } } }
+  /api/billing/credits:
+    post: { operationId: createBillingCredit, x-required-platform-permission: 'platform:billing:manage', responses: { '201': { description: Approved additive credit } } }
+  /api/billing/events:
+    get: { operationId: listBillingEvents, x-required-platform-permission: 'platform:billing:manage', responses: { '200': { description: Billing event ledger } } }
+  /api/admin/feature-flags:
+    get: { operationId: listFeatureFlags, x-admin-plane: true, x-required-platform-permission: 'platform:flags:manage', responses: { '200': { description: Operational flags and kill switches } } }
+    post: { operationId: createFeatureFlag, x-admin-plane: true, x-required-platform-permission: 'platform:flags:manage', responses: { '201': { description: Owned expiring flag created } } }
+  /api/admin/feature-flags/{flagId}:
+    patch: { operationId: updateFeatureFlag, x-admin-plane: true, x-required-platform-permission: 'platform:flags:manage', parameters: [{ in: path, name: flagId, required: true, schema: { type: string } }], responses: { '200': { description: Flag or kill switch updated } } }
+  /api/admin/feature-flags/{flagId}/assignments:
+    post: { operationId: assignFeatureFlag, x-admin-plane: true, x-required-platform-permission: 'platform:flags:manage', parameters: [{ in: path, name: flagId, required: true, schema: { type: string } }], responses: { '201': { description: Scoped stable rollout assignment } } }
+  /api/admin/feature-flags/{flagId}/assignments/{assignmentId}:
+    delete: { operationId: deleteFeatureFlagAssignment, x-admin-plane: true, x-required-platform-permission: 'platform:flags:manage', parameters: [{ in: path, name: flagId, required: true, schema: { type: string } }, { in: path, name: assignmentId, required: true, schema: { type: string } }], responses: { '204': { description: Assignment removed } } }
+  /api/support-access/requests:
+    get: { operationId: listSupportRequests, x-required-permission: 'support-access:approve', responses: { '200': { description: Tenant-filtered requests } } }
+    post: { operationId: createSupportRequest, x-required-permission: 'support-access:approve', responses: { '201': { description: Ticketed time-bound request } } }
+  /api/support-access/requests/{requestId}/approve:
+    post: { operationId: approveSupportRequest, parameters: [{ in: path, name: requestId, required: true, schema: { type: string } }], responses: { '200': { description: Customer or platform approval recorded }, '403': { description: Required approval role missing } } }
+  /api/support-access/requests/{requestId}/reject:
+    post: { operationId: rejectSupportRequest, parameters: [{ in: path, name: requestId, required: true, schema: { type: string } }], responses: { '200': { description: Request rejected } } }
+  /api/support-access/requests/{requestId}/sessions:
+    post: { operationId: startSupportSession, x-required-platform-permission: 'platform:support:manage', parameters: [{ in: path, name: requestId, required: true, schema: { type: string } }], responses: { '201': { description: Idempotent, scoped, expiring support session started after both approvals }, '403': { description: Approval missing or expired } } }
+  /api/support-access/sessions/{sessionId}/terminate:
+    post: { operationId: terminateSupportSession, parameters: [{ in: path, name: sessionId, required: true, schema: { type: string } }], responses: { '200': { description: Session terminated immediately } } }
+  /api/admin/incidents:
+    get: { operationId: listIncidents, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '200': { description: Incident collection } } }
+    post: { operationId: createIncident, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '201': { description: SEV incident opened } } }
+  /api/admin/incidents/{incidentId}:
+    get: { operationId: getIncident, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', parameters: [{ in: path, name: incidentId, required: true, schema: { type: string } }], responses: { '200': { description: Incident and timeline } } }
+  /api/admin/incidents/{incidentId}/events:
+    post: { operationId: addIncidentEvent, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '201': { description: Timeline event recorded } } }
+  /api/admin/incidents/{incidentId}/resolve:
+    post: { operationId: resolveIncident, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '200': { description: Incident resolved } } }
+  /api/admin/incidents/{incidentId}/postmortem:
+    post: { operationId: publishIncidentPostmortem, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '200': { description: Reviewed postmortem attached } } }
+  /api/admin/break-glass:
+    post: { operationId: requestBreakGlassAccess, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '201': { description: MFA-verified incident request recorded in pending-approval state; caller is the first approver }, '400': { description: Incident, beneficiary, scopes, or approval separation invalid } } }
+  /api/admin/break-glass/{sessionId}/approve:
+    post: { operationId: approveBreakGlassAccess, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', parameters: [{ in: path, name: sessionId, required: true, schema: { type: string } }], responses: { '200': { description: Independent second approver activates bounded session }, '400': { description: Same operator, beneficiary, expired incident, or invalid state } } }
+  /api/admin/break-glass/{sessionId}/revoke:
+    post: { operationId: revokeBreakGlassAccess, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', parameters: [{ in: path, name: sessionId, required: true, schema: { type: string } }], responses: { '200': { description: Pending or active emergency access revoked } } }
+  /api/admin/releases:
+    get: { operationId: listReleases, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', responses: { '200': { description: Versioned release inventory } } }
+    post: { operationId: createRelease, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', responses: { '201': { description: Semantic release created in draft state } } }
+  /api/admin/releases/{releaseId}/transition:
+    post: { operationId: transitionRelease, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', parameters: [{ in: path, name: releaseId, required: true, schema: { type: string } }], responses: { '200': { description: Valid next state recorded }, '409': { description: Active error budget freezes or restricts promotion } } }
+  /api/admin/releases/{releaseId}/rollouts:
+    post: { operationId: startReleaseRollout, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', parameters: [{ in: path, name: releaseId, required: true, schema: { type: string } }], responses: { '202': { description: Canary or staged rollout started after state and error-budget checks } } }
+  /api/admin/releases/{releaseId}/rollback:
+    post: { operationId: rollbackRelease, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', parameters: [{ in: path, name: releaseId, required: true, schema: { type: string } }], responses: { '200': { description: Active rollouts and release marked rolled back } } }
+  /api/admin/slos:
+    get: { operationId: listSlos, x-admin-plane: true, x-required-platform-permission: 'platform:slos:manage', responses: { '200': { description: Configurable service objectives } } }
+    post: { operationId: createSlo, x-admin-plane: true, x-required-platform-permission: 'platform:slos:manage', responses: { '201': { description: Service objective created } } }
+  /api/admin/error-budgets:
+    get: { operationId: listErrorBudgets, x-admin-plane: true, x-required-platform-permission: 'platform:slos:manage', responses: { '200': { description: Calculated error budgets and release policy } } }
+  /api/admin/service-health:
+    get: { operationId: getPlatformServiceHealth, x-admin-plane: true, x-required-platform-permission: 'platform:slos:manage', responses: { '200': { description: Regional health, service catalog, and capacity } } }
+  /api/admin/backups:
+    get: { operationId: listBackups, x-admin-plane: true, x-required-platform-permission: 'platform:backups:manage', responses: { '200': { description: Backup inventory without credentials } } }
+  /api/admin/backups/{backupId}/verify:
+    post: { operationId: verifyBackup, x-admin-plane: true, x-required-platform-permission: 'platform:backups:manage', responses: { '200': { description: Checksum and isolated-restore verification recorded } } }
+  /api/admin/backups/verify:
+    post: { operationId: verifyBackupByBody, x-admin-plane: true, x-required-platform-permission: 'platform:backups:manage', responses: { '200': { description: Checksum and isolated-restore verification recorded } } }
+  /api/admin/recovery-exercises:
+    post: { operationId: createRecoveryExercise, x-admin-plane: true, x-required-platform-permission: 'platform:backups:manage', responses: { '202': { description: DR exercise created } } }
+  /api/admin/recovery-exercises/{exerciseId}:
+    get: { operationId: getRecoveryExercise, x-admin-plane: true, x-required-platform-permission: 'platform:backups:manage', responses: { '200': { description: Exercise targets, observations, and evidence } } }
+  /api/admin/recovery-exercises/{exerciseId}/complete:
+    post: { operationId: completeRecoveryExercise, x-admin-plane: true, x-required-platform-permission: 'platform:backups:manage', responses: { '200': { description: Pass or fail derived from observed RPO, RTO, integrity, and isolated-traffic evidence } } }
+  /api/admin/licenses:
+    post: { operationId: issueOfflineLicense, x-admin-plane: true, x-required-platform-permission: 'platform:licenses:manage', responses: { '201': { description: Ed25519-signed offline license } } }
+  /api/admin/licenses/{licenseId}:
+    get: { operationId: getLicense, x-admin-plane: true, x-required-platform-permission: 'platform:licenses:manage', responses: { '200': { description: License metadata } } }
+  /api/admin/licenses/{licenseId}/revoke:
+    post: { operationId: revokeLicense, x-admin-plane: true, x-required-platform-permission: 'platform:licenses:manage', responses: { '200': { description: License revoked } } }
+  /api/licenses/validate:
+    post: { operationId: validateOfflineLicense, responses: { '200': { description: Signature, tenant, validity, grace, and revocation result } } }
+  /api/onboarding:
+    get: { operationId: getOnboarding, x-required-permission: 'onboarding:manage', responses: { '200': { description: State, completion, blockers, and ordered steps } } }
+  /api/onboarding/steps/{stepKey}/complete:
+    post: { operationId: completeOnboardingStep, x-required-permission: 'onboarding:manage', responses: { '200': { description: Step evidence and completion updated } } }
+  /api/organizations/{organizationId}/offboarding:
+    post: { operationId: requestTenantOffboarding, x-required-permission: 'offboarding:request', responses: { '202': { description: Staged legal-hold-aware job created } } }
+  /api/organizations/{organizationId}/offboarding/{jobId}:
+    get: { operationId: getTenantOffboarding, x-required-permission: 'offboarding:request', responses: { '200': { description: Offboarding state and evidence }, '404': { description: Job not found in tenant } } }
+  /api/status:
+    get: { security: [], operationId: getPublicStatus, responses: { '200': { description: Public component status, incidents, maintenance, and 90-day availability } } }
+  /api/status/subscriptions:
+    post: { security: [], operationId: subscribeToStatus, responses: { '201': { description: Provider contact reference registered; raw contact data is rejected } } }
+  /api/status/private:
+    get: { operationId: getPrivateStatus, x-required-permission: 'organization:read', responses: { '200': { description: Public and authenticated-tenant-specific status information }, '401': { description: Authentication required }, '403': { description: Organization read permission required } } }
+  /api/admin/status/events:
+    post: { operationId: publishStatusEvent, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '201': { description: Status event persisted and subscriber notifications queued } } }
+  /api/admin/status/subscribers/{subscriberId}/verify:
+    post: { operationId: verifyStatusSubscriber, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '200': { description: Provider verification reference accepted } } }
+  /api/admin/notifications/{notificationId}/deliver:
+    post: { operationId: recordNotificationDelivery, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '200': { description: Provider delivery evidence and metering recorded } } }
+  /api/organization-admin:
+    get: { operationId: getOrganizationAdministration, x-required-permission: 'organization:admin', responses: { '200': { description: Tenant-filtered membership, runner, policy, billing, support, and audit summary } } }
+  /api/organization-admin/memberships:
+    post: { operationId: createOrganizationMembership, x-required-permission: 'organization:admin', responses: { '201': { description: Membership created within user entitlement } } }
+  /api/organization-admin/memberships/{userId}:
+    patch: { operationId: updateOrganizationMembership, x-required-permission: 'organization:admin', responses: { '200': { description: Tenant membership role updated } } }
+  /api/organization-admin/sso:
+    put: { operationId: configureOrganizationSso, x-required-permission: 'organization:admin', responses: { '200': { description: Secret-free OIDC organization configuration updated }, '403': { description: SSO entitlement required } } }
+  /api/admin/overview:
+    get: { operationId: getPlatformAdministrationOverview, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '200': { description: Global tenant, region, billing, provider, release, incident, capacity, and cost overview } } }
+  /api/admin/production-evidence:
+    get: { operationId: getProductionEvidenceOverview, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '200': { description: Backups, recovery, migrations, releases, lifecycle, roles, and audit integrity } } }
+  /api/organization-admin/governance:
+    get: { operationId: getOrganizationGovernance, x-required-permission: 'organization:admin', responses: { '200': { description: Tenant-filtered compliance, privacy, legal hold, usage, audit, and classification data } } }
+  /api/admin/platform-roles:
+    get: { operationId: listPlatformRoles, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '200': { description: Platform role assignments } } }
+    post: { operationId: assignPlatformRole, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '201': { description: Least-privilege platform role assigned } } }
+  /api/admin/platform-roles/{assignmentId}:
+    delete: { operationId: removePlatformRole, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '204': { description: Platform role removed }, '400': { description: Self-removal of platform administration denied } } }
+  /api/admin/region-migrations/{migrationId}/approve:
+    post: { operationId: approveRegionMigration, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '200': { description: Independent approval recorded } } }
+  /api/admin/region-migrations/{migrationId}/validate:
+    post: { operationId: validateRegionMigration, x-admin-plane: true, x-required-platform-permission: 'platform:regions:manage', responses: { '200': { description: Health, residency, backup, audit, queue, runner, secret, and rollback gates evaluated } } }
+  /api/billing/adjustments:
+    post: { operationId: requestBillingAdjustment, x-admin-plane: true, x-required-platform-permission: 'platform:billing:manage', responses: { '201': { description: Additive idempotent adjustment requested or applied } } }
+  /api/billing/adjustments/{adjustmentId}/approve:
+    post: { operationId: approveBillingAdjustment, x-admin-plane: true, x-required-platform-permission: 'platform:billing:manage', responses: { '200': { description: Independent large-correction approval and application } } }
+  /api/admin/incidents/{incidentId}/controls:
+    post: { operationId: applyIncidentControl, x-admin-plane: true, x-required-platform-permission: 'platform:incidents:manage', responses: { '201': { description: Audited kill switch, tenant stop, runner revoke, provider disable, region switch, or credential action } } }
+  /api/admin/capacity/forecasts:
+    post: { operationId: createCapacityForecast, x-admin-plane: true, x-required-platform-permission: 'platform:slos:manage', responses: { '201': { description: Bounded capacity forecast and scale recommendation } } }
+  /api/admin/costs:
+    get: { operationId: listCostAggregates, x-admin-plane: true, x-required-platform-permission: 'platform:billing:manage', responses: { '200': { description: Tenant, region, engine, and category costs and margin estimates } } }
+  /api/admin/costs/records:
+    post: { operationId: recordPlatformCost, x-admin-plane: true, x-required-platform-permission: 'platform:billing:manage', responses: { '201': { description: Idempotent attributable cost recorded } } }
+  /api/admin/costs/aggregate:
+    post: { operationId: aggregatePlatformCosts, x-admin-plane: true, x-required-platform-permission: 'platform:billing:manage', responses: { '200': { description: Checksummed cost aggregate, anomaly, and budget status } } }
+  /api/admin/licenses/{licenseId}/renew:
+    post: { operationId: renewOfflineLicense, x-admin-plane: true, x-required-platform-permission: 'platform:licenses:manage', responses: { '201': { description: Replacement license issued and prior license revoked } } }
+  /api/admin/license-revocations/import:
+    post: { operationId: importLicenseRevocations, x-admin-plane: true, x-required-platform-permission: 'platform:licenses:manage', responses: { '200': { description: Checksummed offline revocation list applied idempotently } } }
+  /api/admin/offboarding/{jobId}/approve:
+    post: { operationId: approveTenantOffboarding, x-admin-plane: true, x-required-platform-permission: 'platform:compliance:manage', responses: { '200': { description: Independent offboarding approval recorded } } }
+  /api/admin/offboarding/{jobId}/advance:
+    post: { operationId: advanceTenantOffboarding, x-admin-plane: true, x-required-platform-permission: 'platform:compliance:manage', responses: { '200': { description: One legal-hold-aware, evidence-producing offboarding step executed } } }
+  /api/admin/api-lifecycle:
+    get: { operationId: listApiLifecyclePolicies, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', responses: { '200': { description: API compatibility, client, SDK, deprecation, and sunset policy } } }
+    post: { operationId: createApiLifecyclePolicy, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', responses: { '201': { description: Version lifecycle policy created } } }
+  /api/admin/api-lifecycle/{policyId}/deprecate:
+    post: { operationId: deprecateApiVersion, x-admin-plane: true, x-required-platform-permission: 'platform:releases:manage', responses: { '200': { description: Compatibility window enforced and customer notice queued } } }

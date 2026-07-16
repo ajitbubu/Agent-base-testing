@@ -1,69 +1,46 @@
-import cors from "cors";
-import express from "express";
-import { repository } from "./repository.js";
-import { summarizeOpenApi } from "./openapi.js";
-import { getAiProvider } from "./ai.js";
-import { validateTestDefinition } from "@aqp/test-schema";
-
-const app = express();
-app.use(cors());
-app.use(express.json({ limit: "5mb" }));
-
-app.get("/health", (_, res) => res.json({ status: "ok", service: "api" }));
-
-app.get("/api/projects", (_, res) => res.json(repository.listProjects()));
-
-app.get("/api/projects/:projectId", (req, res) => {
-  const project = repository.getProject(req.params.projectId);
-  if (!project) return res.status(404).json({ error: "Project not found" });
-  res.json(project);
-});
-
-app.get("/api/projects/:projectId/tests", (req, res) => {
-  res.json(repository.listTests(req.params.projectId));
-});
-
-app.post("/api/tests", (req, res) => {
-  const validation = validateTestDefinition(req.body);
-  if (!validation.valid) return res.status(400).json({ errors: validation.errors });
-  res.status(201).json(repository.saveTest(req.body));
-});
-
-app.post("/api/openapi/import", (req, res) => {
-  try {
-    res.json(summarizeOpenApi(req.body));
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-});
-
-app.post("/api/ai/generate-tests", async (req, res) => {
-  const provider = getAiProvider();
-  res.json(await provider.generateTests(req.body));
-});
-
-app.post("/api/tests/:testId/run", async (req, res) => {
-  const test = repository.getTest(req.params.testId);
-  if (!test) return res.status(404).json({ error: "Test not found" });
-
-  const workerUrl = process.env.WORKER_URL || "http://localhost:4100";
-  try {
-    const response = await fetch(`${workerUrl}/execute`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ test, variables: req.body?.variables || {} })
-    });
-    const result = await response.json();
-    const run = repository.addRun({ projectId: test.projectId, testId: test.id, result });
-    res.status(response.ok ? 200 : 400).json(run);
-  } catch (error) {
-    res.status(503).json({ error: "Worker unavailable", detail: error.message });
-  }
-});
-
-app.get("/api/projects/:projectId/runs", (req, res) => {
-  res.json(repository.listRuns(req.params.projectId));
-});
+import { createApp } from "./app.js";
+import { prisma } from "./prisma.js";
+import { createIdentityProvider } from "./auth.js";
+import { RedisExecutionQueue } from "./queue.js";
+import { AuditService } from "./audit.js";
+import { maskingEngine } from "./masking.js";
+import { RetentionService } from "./retention.js";
 
 const port = Number(process.env.API_PORT || 4000);
-app.listen(port, () => console.log(`API listening on ${port}`));
+if (process.env.NODE_ENV === "production" && (!process.env.EXECUTION_ENVELOPE_SECRET || process.env.EXECUTION_ENVELOPE_SECRET.length < 32)) throw new Error("EXECUTION_ENVELOPE_SECRET must be configured in production");
+if (process.env.NODE_ENV === "production" && process.env.ALLOW_LOCAL_SECRETS === "1") throw new Error("Local development secrets cannot be enabled in production");
+if (process.env.NODE_ENV === "production" && (!process.env.AUDIT_SIGNING_KEY || process.env.AUDIT_SIGNING_KEY.length < 32)) throw new Error("AUDIT_SIGNING_KEY must be configured in production");
+if (process.env.NODE_ENV === "production" && (!process.env.EVIDENCE_SIGNING_KEY || process.env.EVIDENCE_SIGNING_KEY.length < 32)) throw new Error("EVIDENCE_SIGNING_KEY must be configured in production");
+const identityProvider = createIdentityProvider();
+const executionQueue = await new RedisExecutionQueue().connect();
+const server = createApp({ identityProvider, executionQueue }).listen(port, () => console.log(`API listening on ${port}`));
+const auditService = new AuditService(prisma);
+const auditTimer = setInterval(async () => {
+  const organizations = await prisma.organization.findMany({ select: { id: true } });
+  for (const organization of organizations) {
+    try { await auditService.verify(organization.id); await auditService.seal(organization.id); }
+    catch (error) { console.error(maskingEngine.forLog({ message: "audit integrity maintenance failed", organizationId: organization.id, error: error.message })); }
+  }
+}, Number(process.env.AUDIT_VERIFY_INTERVAL_MS || 3600000));
+auditTimer.unref();
+const retentionTimer = setInterval(async () => {
+  const organizations = await prisma.organization.findMany({ select: { id: true } });
+  for (const organization of organizations) {
+    try { await new RetentionService(prisma, { organizationId: organization.id, authContext: { kind: "system", subjectId: "retention-scheduler" }, audit: auditService }).evaluate(); }
+    catch (error) { console.error(maskingEngine.forLog({ message: "retention evaluation failed", organizationId: organization.id, error: error.message })); }
+  }
+}, Number(process.env.RETENTION_EVALUATION_INTERVAL_MS || 86400000));
+retentionTimer.unref();
+
+async function shutdown() {
+  clearInterval(auditTimer);
+  clearInterval(retentionTimer);
+  server.close(async () => {
+    await prisma.$disconnect();
+    await executionQueue.close();
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

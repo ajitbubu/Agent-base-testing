@@ -1,0 +1,3 @@
+# Offline Licensing Guide
+
+The isolated admin plane issues Ed25519-signed documents; the signing private key must remain in a managed signing service or HSM and is never deployed to tenant APIs. Installations receive the license plus verification public key. The signed payload includes issue date and validation checks signature, organization, start/expiry/grace, capacity, compatible versions, and locally available revocation data. Revocation imports require an opaque source reference and a checksum over the sorted key identifiers. Renewal creates a new signed document and retires the prior record. Grace preserves disconnected operation for the contracted interval; expiry disables licensed features through entitlements without deleting customer data.

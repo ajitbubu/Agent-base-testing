@@ -6,12 +6,18 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "build": "node --check src/server.js && node --check src/cli.js",
+    "lint": "node --check src/*.js test/*.js",
     "test": "node --test"
   },
   "dependencies": {
     "@aqp/test-schema": "*",
+    "@opentelemetry/api": "^1.9.1",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "jsonpath-plus": "^10.3.0"
+    ,"amqplib": "^0.10.9"
+    ,"kafkajs": "^2.2.4"
+    ,"pg": "^8.16.3"
   }
 }

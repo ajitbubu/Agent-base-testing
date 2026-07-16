@@ -1,0 +1,10 @@
+sequenceDiagram
+  Worker-xController: heartbeat stops / request fails
+  Controller->>PostgreSQL: detect expired heartbeat and lease
+  Controller->>PostgreSQL: retrying + backoff + attempt outcome
+  Controller->>Redis: republish ready jobId
+  alt attempts remain
+    Controller->>Worker: assign next attempt
+  else exhausted
+    Controller->>PostgreSQL: dead_lettered + dead_letter_jobs
+  end

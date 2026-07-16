@@ -1,0 +1,19 @@
+{
+  "name": "@aqp/controller",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "build": "node --check src/server.js",
+    "lint": "node --check src/*.js test/*.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@prisma/client": "6.19.3",
+    "express": "^4.21.2",
+    "redis": "^5.8.2"
+  }
+}

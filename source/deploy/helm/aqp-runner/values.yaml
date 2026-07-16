@@ -1,0 +1,16 @@
+image: ghcr.io/example/aqp-runner@sha256:replace-with-signed-image-digest
+pullPolicy: IfNotPresent
+imagePullSecrets: []
+controlPlaneUrl: https://aqp.example.com
+controlPlaneCidr: 10.0.0.0/8
+registrationTokenSecret: aqp-runner-registration
+configEncryptionSecret: aqp-runner-config
+envelopeSecret: aqp-execution-envelope
+capabilities: functional
+maxConcurrency: 1
+airGapped: false
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { cpu: 1000m, memory: 512Mi }
+serviceMonitor: { enabled: false }
+persistence: { size: 1Gi, storageClass: "" }

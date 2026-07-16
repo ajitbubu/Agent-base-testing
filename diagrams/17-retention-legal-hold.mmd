@@ -1,0 +1,13 @@
+flowchart TD
+  R[Resource reaches evaluation] --> H{Active legal hold?}
+  H -- yes --> P[Preserve and audit]
+  H -- no --> A{Explicit assignment?}
+  A -- yes --> J[Queue deletion job]
+  A -- no --> PP{Project policy?}
+  PP -- yes --> J
+  PP -- no --> OP{Organization policy?}
+  OP -- yes --> J
+  OP -- no --> K[Retain by default]
+  J --> X{Deletion succeeds?}
+  X -- no --> Y[Retry with audit evidence]
+  X -- yes --> C[Hashed deletion certificate]

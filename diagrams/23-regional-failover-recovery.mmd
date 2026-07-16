@@ -1,0 +1,14 @@
+sequenceDiagram
+  participant M as Monitoring
+  participant I as Incident commander
+  participant P as Region policy
+  participant D as DR automation
+  participant T as Traffic manager
+  M->>I: SLO burn and regional health alert
+  I->>P: Verify affected tenants and permitted DR region
+  I->>D: Start recovery exercise or incident failover
+  D->>D: Verify replica, objects, audit, and queue reconstruction
+  D-->>I: RPO/RTO and integrity evidence
+  I->>T: Approve traffic switch
+  T->>T: Shift only compliant tenants
+  I->>P: Record incident, migration state, and failback criteria

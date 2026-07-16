@@ -1,5 +1,5 @@
 import { JSONPath } from "jsonpath-plus";
-import { validateTestDefinition } from "@aqp/test-schema";
+import { migrateTestDefinition, validateTestDefinition } from "@aqp/test-schema";
 
 function interpolate(value, context) {
   if (typeof value === "string") {
@@ -43,7 +43,8 @@ function evaluateAssertion(assertion, response) {
   return { ...assertion, actual, passed };
 }
 
-export async function executeTest(testDefinition, runtimeVariables = {}) {
+export async function executeTest(testDefinition, runtimeVariables = {}, { signal, onProgress = async () => {}, fetchImpl = fetch } = {}) {
+  testDefinition = migrateTestDefinition(testDefinition);
   const validation = validateTestDefinition(testDefinition);
   if (!validation.valid) {
     return {
@@ -65,13 +66,15 @@ export async function executeTest(testDefinition, runtimeVariables = {}) {
   const stepResults = [];
 
   for (const step of testDefinition.steps) {
+    if (signal?.aborted) throw signal.reason || new Error("Execution canceled");
     const request = interpolate(step.request, context);
     const start = performance.now();
 
     try {
-      const response = await fetch(request.url, {
+      const response = await fetchImpl(request.url, {
         method: request.method,
         headers: request.headers,
+        signal,
         body: ["GET", "HEAD"].includes(request.method.toUpperCase())
           ? undefined
           : JSON.stringify(request.body)
@@ -105,6 +108,7 @@ export async function executeTest(testDefinition, runtimeVariables = {}) {
       };
 
       stepResults.push(result);
+      await onProgress({ progress: Math.round((stepResults.length / testDefinition.steps.length) * 100), stepId: step.id, status: result.status });
       context.steps[step.id] = { response: normalized };
 
       if (!passed && testDefinition.stopOnFailure !== false) break;
@@ -117,6 +121,7 @@ export async function executeTest(testDefinition, runtimeVariables = {}) {
         error: error instanceof Error ? error.message : String(error),
         assertions: []
       });
+      await onProgress({ progress: Math.round((stepResults.length / testDefinition.steps.length) * 100), stepId: step.id, status: "error" });
       break;
     }
   }

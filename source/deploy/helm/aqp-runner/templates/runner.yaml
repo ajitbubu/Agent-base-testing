@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: aqp-customer-runner }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: aqp-customer-runner }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: aqp-customer-runner } }
+  template:
+    metadata: { labels: { app: aqp-customer-runner } }
+    spec:
+      serviceAccountName: aqp-customer-runner
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: register
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ .Values.pullPolicy }}
+          command: ["sh", "-c", "test -f /config/runner-config.enc || node apps/runner/src/runner.js register"]
+          env:
+            - { name: CONTROL_PLANE_URL, value: {{ .Values.controlPlaneUrl | quote }} }
+            - { name: RUNNER_CONFIG_PATH, value: /config/runner-config.enc }
+            - { name: RUNNER_CAPABILITIES, value: {{ .Values.capabilities | quote }} }
+            - { name: RUNNER_INSTALLATION_TYPE, value: KUBERNETES }
+            - name: RUNNER_REGISTRATION_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Values.registrationTokenSecret }}, key: token } }
+            - name: RUNNER_CONFIG_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.configEncryptionSecret }}, key: key } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: config, mountPath: /config }, { name: tmp, mountPath: /tmp }]
+      containers:
+        - name: runner
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ .Values.pullPolicy }}
+          env:
+            - { name: CONTROL_PLANE_URL, value: {{ .Values.controlPlaneUrl | quote }} }
+            - { name: RUNNER_CAPABILITIES, value: {{ .Values.capabilities | quote }} }
+            - { name: RUNNER_AIR_GAPPED, value: {{ ternary "1" "0" .Values.airGapped | quote }} }
+            - { name: RUNNER_CONFIG_PATH, value: /config/runner-config.enc }
+            - name: RUNNER_CONFIG_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.configEncryptionSecret }}, key: key } }
+            - name: EXECUTION_ENVELOPE_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.envelopeSecret }}, key: secret } }
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          readinessProbe: { exec: { command: [node, -e, "process.exit(0)"] }, periodSeconds: 10 }
+          livenessProbe: { exec: { command: [node, -e, "process.exit(0)"] }, periodSeconds: 30 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: config, mountPath: /config }, { name: tmp, mountPath: /tmp }]
+      volumes: [{ name: config, persistentVolumeClaim: { claimName: aqp-customer-runner } }, { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: aqp-customer-runner }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.persistence.storageClass }}
+  storageClassName: {{ .Values.persistence.storageClass | quote }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.persistence.size }} } }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: aqp-customer-runner-egress }
+spec:
+  podSelector: { matchLabels: { app: aqp-customer-runner } }
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ protocol: UDP, port: 53 }]
+    - to: [{ ipBlock: { cidr: {{ .Values.controlPlaneCidr | quote }} } }]
+      ports: [{ protocol: TCP, port: 443 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: aqp-customer-runner }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: aqp-customer-runner } }

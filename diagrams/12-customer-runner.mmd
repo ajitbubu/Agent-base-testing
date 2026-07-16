@@ -1,0 +1,6 @@
+flowchart LR
+  Runner[Customer Runner] -->|outbound TLS heartbeat/poll| Control[Control Plane]
+  Control -->|signed scoped envelope| Runner
+  Runner --> Isolation[Docker or Kubernetes isolation]
+  Isolation --> PrivateAPI[Customer private API]
+  Runner -->|digest-verified result/artifact| Control

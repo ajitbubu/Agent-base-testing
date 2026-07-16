@@ -21,4 +21,6 @@ An implementation-ready product repository for an AI-native API quality engineer
 
 ## Repository status
 
-The source application is a functional vertical slice, not yet a production release. The documentation defines the target enterprise platform and identifies the controls required before production use.
+The source application now includes Milestones 2–8: OIDC/development authentication, tenant-isolated RBAC, durable asynchronous execution, isolated/customer-hosted runners, secret/audit/retention controls, governed AI quality intelligence, a versioned multi-engine quality layer, and the production-administration plane for regional policy, SLOs, entitlements, metering, billing integration, support access, incidents, backups, releases, licensing, onboarding, and offboarding.
+
+Start with `source/docs/PRODUCTION_ARCHITECTURE.md`, then use `source/docs/MULTI_REGION_DR.md`, `source/docs/ADMIN_BILLING_OPERATIONS.md`, `source/docs/SLO_CAPACITY_COST.md`, `source/docs/INCIDENT_RELEASE_OPERATIONS.md`, and `source/docs/ONBOARDING_OFFBOARDING.md`. Production launch still requires environment-specific identity, billing, secret, signing, storage, traffic, telemetry, backup, WAF/DDoS, and on-call integrations plus independent security and recovery evidence. The repository makes no certification or contractual SLA claim.

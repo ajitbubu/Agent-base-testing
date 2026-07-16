@@ -1,0 +1,7 @@
+flowchart LR
+  Controller -->|signed envelope + refs| K8sAPI[Kubernetes API]
+  K8sAPI --> Job[One Job per attempt]
+  DefaultDeny[Default-deny NetworkPolicy] --> Job
+  Quota[Quota + LimitRange] --> Job
+  Job -->|approved egress only| Target[Target API]
+  Job --> Artifact[Approved artifact endpoint]

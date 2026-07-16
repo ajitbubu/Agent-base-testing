@@ -1,5 +1,9 @@
 # Volume 4 - UX and Product Design
 
+## Milestone 7 workspaces
+
+The quality lab exposes engine registry, contracts and compatibility, security scan/findings/triage/risk acceptance, performance scenario/baseline comparison, GraphQL schemas, messaging workflows, database templates, mixed workflows, quality gates, release dashboard, and plugin administration. Dangerous production actions require explicit context, permission, review, confirmation, and audit outcome.
+
 ## Information architecture
 
 Primary navigation:
@@ -58,3 +62,6 @@ Primary navigation:
 - Avoid color-only signaling.
 - Use monospace typography for requests, responses, paths, and assertions.
 - Use progressive disclosure for advanced configuration.
+# Milestone 8 administration experiences
+
+Organization administration groups identity/SSO, service accounts, region policy, pools/runners, providers, retention/audit, usage/invoices, backups/privacy, onboarding, and offboarding. Platform administration is a distinct workspace for tenants, plans/entitlements, global flags and kill switches, regional health, capacity/SLOs, providers/engines/plugins, incidents/maintenance/status, support/break-glass review, licenses, releases, recovery exercises, and cost. Destructive controls require confirmation, reason, scope, expiry or schedule, and visible audit correlation.

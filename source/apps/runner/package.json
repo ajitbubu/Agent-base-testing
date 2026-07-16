@@ -1,0 +1,8 @@
+{
+  "name": "@aqp/customer-runner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/runner.js start", "register": "node src/runner.js register", "build": "node --check src/*.js", "lint": "node --check src/*.js test/*.test.js", "test": "node --test test/*.test.js" },
+  "dependencies": { "@opentelemetry/api": "^1.9.1" }
+}

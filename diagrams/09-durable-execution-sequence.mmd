@@ -1,0 +1,11 @@
+sequenceDiagram
+  Client->>API: POST /api/test-runs + Idempotency-Key
+  API->>PostgreSQL: transaction(run, immutable snapshot, job, event)
+  API->>Redis: enqueue jobId only
+  API-->>Client: 202 queued
+  Controller->>Redis: dequeue jobId
+  Controller->>PostgreSQL: conditional lease + assigned event
+  Controller->>Worker: minimal snapshot payload
+  Worker->>Controller: progress events
+  Controller->>PostgreSQL: result + terminal event
+  API-->>Client: SSE persisted events
