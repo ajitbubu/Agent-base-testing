@@ -16,7 +16,7 @@ test("dashboard renders the focused landing (hero, recent runs, health)", async 
 test("every nav item navigates to a real route and preserves projectId", async ({ page }) => {
   await page.goto(`/${PID}`);
   const items = [
-    { label: "Quality Lab", path: "/workspace" },
+    { label: "Quality Lab", path: "/quality-lab" },
     { label: "Org Admin", path: "/organization-admin" },
     { label: "Platform Ops", path: "/platform-admin" },
     { label: "Dashboard", path: "/" },

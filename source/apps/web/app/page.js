@@ -137,7 +137,7 @@ export default function Dashboard() {
             <Card className="p-0">
               <div className="flex items-center justify-between px-5 pb-1 pt-4">
                 <h2 className="font-display text-base font-semibold text-gray-900">Recent runs</h2>
-                <Link href={`/workspace${projectId ? `?projectId=${projectId}` : ""}`} className="text-sm text-primary no-underline hover:underline">View all →</Link>
+                <Link href={`/runs${projectId ? `?projectId=${projectId}` : ""}`} className="text-sm text-primary no-underline hover:underline">View all →</Link>
               </div>
               <div className="px-2.5 pb-3">
                 {recent.map((r) => (
@@ -162,10 +162,10 @@ export default function Dashboard() {
                   <PlayCircle className="h-4 w-4" /> {busy ? "Running…" : "Run selected test"}
                 </Button>
                 <Button asChild variant="outline" className="justify-start">
-                  <Link href={`/workspace#ai-workspace${projectId ? "" : ""}`}><Sparkles className="h-4 w-4" /> Generate test with AI</Link>
+                  <Link href={`/ai${projectId ? `?projectId=${projectId}` : ""}`}><Sparkles className="h-4 w-4" /> Generate test with AI</Link>
                 </Button>
                 <Button asChild variant="outline" className="justify-start">
-                  <Link href="/workspace#quality-lab"><Plus className="h-4 w-4" /> Import OpenAPI</Link>
+                  <Link href={`/catalog${projectId ? `?projectId=${projectId}` : ""}`}><Plus className="h-4 w-4" /> Import OpenAPI</Link>
                 </Button>
               </div>
             </Card>
@@ -224,8 +224,8 @@ function OnboardingHero({ onRun, busy, hasTest }) {
       </div>
       <div className="mt-6 flex flex-wrap gap-3">
         <Button onClick={onRun} disabled={busy || !hasTest}>{busy ? "Running…" : hasTest ? "Run the sample test" : "Run a test"}</Button>
-        <Button asChild variant="outline"><Link href="/workspace#quality-lab">Import OpenAPI</Link></Button>
-        <Button asChild variant="outline"><Link href="/workspace#ai-workspace">Generate with AI</Link></Button>
+        <Button asChild variant="outline"><Link href="/catalog">Import OpenAPI</Link></Button>
+        <Button asChild variant="outline"><Link href="/ai">Generate with AI</Link></Button>
       </div>
     </Card>
   );
