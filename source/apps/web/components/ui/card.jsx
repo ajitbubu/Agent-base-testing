@@ -17,7 +17,7 @@ const CardHeader = React.forwardRef(function CardHeader({ className, ...props },
 
 const CardTitle = React.forwardRef(function CardTitle({ className, ...props }, ref) {
   return (
-    <h3
+    <h2
       ref={ref}
       className={cn("font-display text-lg font-semibold leading-none tracking-tight text-gray-900", className)}
       {...props}
