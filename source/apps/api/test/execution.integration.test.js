@@ -71,6 +71,20 @@ test("concurrent controllers reclaim an expired lease exactly once", { skip: !en
   assert.equal(await prisma.executionEvent.count({ where: { runId: run.id, status: "RETRYING" } }), 1);
   await service.cancel(run.id);
 });
+test("concurrent terminal finalization emits side effects exactly once", { skip: !enabled }, async () => {
+  const run = await create("concurrent-finalize");
+  const jobRow = await prisma.executionJob.findUnique({ where: { runId: run.id } });
+  await prisma.testRun.update({ where: { id: run.id }, data: { status: "RUNNING", startedAt: new Date() } });
+  await prisma.executionJob.update({ where: { id: jobRow.id }, data: { status: "LEASED", attempts: 1, leaseOwnerId: "worker-1", leaseExpiresAt: new Date(Date.now() + 60000) } });
+  await prisma.executionAttempt.create({ data: { id: `attempt-${run.id}-1`, runId: run.id, workerId: "worker-1", attemptNumber: 1, leaseExpiresAt: new Date(Date.now() + 60000) } });
+  const job = await prisma.executionJob.findUnique({ where: { id: jobRow.id }, include: { run: { include: { executionSnapshot: true } } } });
+  const worker = { id: "worker-1", endpoint: "http://worker" };
+  const controller = new ExecutionController({ client: prisma, queue, fetchImpl: passedResponse });
+  await Promise.all([controller.dispatch(job, worker), controller.dispatch(job, worker)]);
+  assert.equal((await prisma.testRun.findUnique({ where: { id: run.id } })).status, "PASSED");
+  // Exactly one terminal event — the CAS terminal claim stops the racing attempt from re-emitting.
+  assert.equal(await prisma.executionEvent.count({ where: { runId: run.id, status: "PASSED" } }), 1);
+});
 test("queue restart reconciliation restores ready PostgreSQL jobs", { skip: !enabled }, async () => { const run = await create("queue-restart"); const restarted = new InMemoryExecutionQueue(); const controller = new ExecutionController({ client: prisma, queue: restarted }); await controller.reconcile(); assert.equal((await restarted.depth()) > 0, true); assert.ok(await prisma.executionJob.findUnique({ where: { runId: run.id } })); });
 test("worker heartbeat expiration marks workers offline", { skip: !enabled }, async () => { await prisma.workerInstance.update({ where: { id: "worker-1" }, data: { status: "ONLINE", lastHeartbeatAt: new Date(0) } }); const controller = new ExecutionController({ client: prisma, queue, heartbeatTtlMs: 10 }); await controller.reconcile(); assert.equal((await prisma.workerInstance.findUnique({ where: { id: "worker-1" } })).status, "OFFLINE"); });
 test("cross-tenant run access is hidden and viewer cancellation is denied", { skip: !enabled }, async () => { const run = await create("authorization"); const other = new ExecutionService({ client: prisma, repository: new TenantRepository(prisma, "other-org"), queue, authContext: { ...owner, organizationId: "other-org" } }); await assert.rejects(() => other.getRun(run.id), /not found/); const viewer = new ExecutionService({ client: prisma, repository, queue, authContext: { kind: "user", subjectId: "viewer", organizationId: "exec-org", organizationRole: null, projectRoles: [{ projectId: "exec-project", role: "VIEWER" }] } }); await assert.rejects(() => viewer.cancel(run.id), /Insufficient permission/); });

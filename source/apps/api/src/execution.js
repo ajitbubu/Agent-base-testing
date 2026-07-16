@@ -208,7 +208,19 @@ export class ExecutionController {
       const result = maskingEngine.forArtifact(await response.json());
       const latest = await this.client.testRun.findUnique({ where: { id: job.runId } }); if (latest.status === "CANCELED") return;
       const status = result.status === "passed" ? "PASSED" : "FAILED"; assertTransition(latest.status, status);
-      await this.client.$transaction([this.client.testRun.update({ where: { id: job.runId }, data: { status, result, completedAt: this.now() } }), this.client.executionJob.update({ where: { id: job.id }, data: { status: "COMPLETED", leaseOwnerId: null, leaseExpiresAt: null } }), this.client.executionAttempt.update({ where: { runId_attemptNumber: { runId: job.runId, attemptNumber: job.attempts } }, data: { completedAt: this.now(), outcome: status } }), this.client.executionEvent.create({ data: { runId: job.runId, type: "status", status, progress: 100, payload: { result } } })]);
+      // CAS-claim the terminal transition: only the first attempt to finalize a still-non-terminal
+      // run wins. A racing duplicate (retry overlap, or a second controller) sees count 0 and stops
+      // before persistDomainResult/recordTerminalUsage, so side effects (e.g. security findings) are
+      // emitted exactly once per run instead of once per racing attempt.
+      const finalized = await this.client.$transaction(async (tx) => {
+        const claimed = await tx.testRun.updateMany({ where: { id: job.runId, status: { notIn: [...TERMINAL_STATUSES] } }, data: { status, result, completedAt: this.now() } });
+        if (!claimed.count) return false;
+        await tx.executionJob.update({ where: { id: job.id }, data: { status: "COMPLETED", leaseOwnerId: null, leaseExpiresAt: null } });
+        await tx.executionAttempt.update({ where: { runId_attemptNumber: { runId: job.runId, attemptNumber: job.attempts } }, data: { completedAt: this.now(), outcome: status } });
+        await tx.executionEvent.create({ data: { runId: job.runId, type: "status", status, progress: 100, payload: { result } } });
+        return true;
+      });
+      if (!finalized) return;
       await this.persistDomainResult(job, result, status);
       await this.recordTerminalUsage(job, result);
       this.log("info", "execution completed", ctx);
