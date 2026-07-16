@@ -136,13 +136,27 @@ export class ExecutionController {
     const now = this.now();
     if (this.providerResolver) {
       const canceledAttempts = await this.client.executionAttempt.findMany({ where: { completedAt: null, externalExecutionId: { not: null }, run: { status: "CANCELED" } }, include: { run: { include: { executionPool: true } } } });
-      for (const attempt of canceledAttempts) { const provider = this.providerResolver(attempt.provider); if (attempt.provider === "KUBERNETES" && provider) await provider.cancel({ namespace: attempt.run.executionPool.namespace, jobName: attempt.externalExecutionId }).catch((error) => this.log("warn", "job cleanup failed", { runId: attempt.runId, attemptId: attempt.id, poolId: attempt.run.poolId, error: error.message })); await this.client.executionAttempt.update({ where: { id: attempt.id }, data: { completedAt: now, outcome: "CANCELED" } }); }
+      for (const attempt of canceledAttempts) {
+        // CAS-claim the attempt (completedAt: null -> now) so with N controllers exactly one
+        // finalizes and cancels each — no duplicate external cancels or double-writes.
+        const claimed = await this.client.executionAttempt.updateMany({ where: { id: attempt.id, completedAt: null }, data: { completedAt: now, outcome: "CANCELED" } });
+        if (!claimed.count) continue;
+        const provider = this.providerResolver(attempt.provider);
+        if (attempt.provider === "KUBERNETES" && provider) await provider.cancel({ namespace: attempt.run.executionPool.namespace, jobName: attempt.externalExecutionId }).catch((error) => this.log("warn", "job cleanup failed", { runId: attempt.runId, attemptId: attempt.id, poolId: attempt.run.poolId, error: error.message }));
+      }
       const kubernetesPools = await this.client.executionPool.findMany({ where: { provider: "KUBERNETES", enabled: true } });
       const activeIds = new Set((await this.client.executionAttempt.findMany({ where: { provider: "KUBERNETES", completedAt: null, externalExecutionId: { not: null } }, select: { externalExecutionId: true } })).map((item) => item.externalExecutionId)); const provider = this.providerResolver("KUBERNETES");
       for (const pool of kubernetesPools) { const jobs = await provider.list({ namespace: pool.namespace }).catch(() => ({ items: [] })); for (const item of jobs.items || []) if (!activeIds.has(item.metadata.name)) await provider.cancel({ namespace: pool.namespace, jobName: item.metadata.name }).catch((error) => this.log("warn", "orphan job cleanup failed", { poolId: pool.id, error: error.message })); }
     }
     const expired = await this.client.executionJob.findMany({ where: { status: "LEASED", leaseExpiresAt: { lt: now } }, include: { run: true } });
-    for (const job of expired) await this.retryOrDeadLetter(job, "lease expired");
+    for (const job of expired) {
+      // CAS-claim the expired lease by pushing leaseExpiresAt forward. With N controllers,
+      // only the one whose conditional update matches (still LEASED and still expired) reclaims
+      // it; the others see count 0 and skip, so no run is retried/dead-lettered twice per tick.
+      const claimed = await this.client.executionJob.updateMany({ where: { id: job.id, status: "LEASED", leaseExpiresAt: { lt: now } }, data: { leaseExpiresAt: new Date(now.getTime() + this.leaseMs) } });
+      if (!claimed.count) continue;
+      await this.retryOrDeadLetter(job, "lease expired");
+    }
     const ready = await this.client.executionJob.findMany({ where: { status: "READY", availableAt: { lte: now } }, select: { id: true } });
     for (const job of ready) await this.queue.enqueue(job.id);
     await this.client.workerInstance.updateMany({ where: { status: "ONLINE", lastHeartbeatAt: { lt: new Date(now.getTime() - this.heartbeatTtlMs) } }, data: { status: "OFFLINE" } });
