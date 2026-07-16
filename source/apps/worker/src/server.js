@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import { engineRegistry, resolveExecutionEngine } from "./engines.js";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { context, propagation, trace } from "@opentelemetry/api";
 import { destroyResolvedSecrets, redactResolvedSecrets, resolveRuntimeSecrets } from "./secret-runtime.js";
 import { createProtocolAdapters } from "./protocol-adapters.js";
@@ -15,7 +16,11 @@ app.get("/health", (_, res) => {
   res.json({ status: "ok", service: "worker", engines: engineRegistry.list().map(({ id, version, capabilities, protocols }) => ({ id, version, capabilities, protocols })) });
 });
 
-const workerId = process.env.WORKER_ID || `worker-${randomUUID()}`;
+// Stable identity so a restarting worker re-registers into its existing row instead
+// of leaving a new random-UUID ghost each boot. In Kubernetes HOSTNAME is the unique
+// pod name; locally os.hostname() is stable across restarts. randomUUID is the last
+// resort (keeps behaviour when no stable host identity is available).
+const workerId = process.env.WORKER_ID || (process.env.HOSTNAME ? `worker-${process.env.HOSTNAME}` : `worker-${hostname() || randomUUID()}`);
 const controllerUrl = process.env.EXECUTION_CONTROLLER_URL || "http://localhost:4200";
 const internalToken = process.env.CONTROLLER_INTERNAL_TOKEN;
 const endpoint = process.env.WORKER_ADVERTISED_URL || `http://localhost:${process.env.WORKER_PORT || 4100}`;
