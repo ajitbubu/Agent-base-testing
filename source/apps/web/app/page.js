@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Boxes, FlaskConical, Server, PlayCircle, KeyRound,
   ShieldCheck, Archive, ClipboardCheck, Sparkles, Layers, Building2,
-  Cog, Settings2,
+  Cog, Settings2, Menu, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +43,7 @@ export default function Home() {
   const [selectedTest, setSelectedTest] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   async function load() {
     setError("");
@@ -134,15 +135,30 @@ export default function Home() {
 
   return (
     <div className="grid min-h-screen grid-cols-1 md:grid-cols-[248px_1fr]">
-      <aside className="hidden bg-sidebar px-4 py-6 text-sidebar-foreground md:block">
-        <div className="mb-8 flex h-11 w-11 items-center justify-center rounded-lg bg-sidebar-primary font-display text-lg font-bold tracking-tight text-primary-foreground shadow-sm">
-          AQP
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 bg-gray-900/50 md:hidden" onClick={() => setMobileNavOpen(false)} aria-hidden="true" />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 transform overflow-y-auto bg-sidebar px-4 py-6 text-sidebar-foreground transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:translate-x-0 ${mobileNavOpen ? "translate-x-0" : "-translate-x-full"}`}
+      >
+        <div className="mb-8 flex items-center justify-between">
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-sidebar-primary font-display text-lg font-bold tracking-tight text-primary-foreground shadow-sm">
+            AQP
+          </div>
+          <button
+            className="rounded-md p-1.5 text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/60 hover:text-white md:hidden"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
         <nav className="grid gap-1">
           {NAV.map(({ label, icon: Icon, href, active }) => (
             <a
               key={label}
               href={href}
+              onClick={() => setMobileNavOpen(false)}
               className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium no-underline transition-colors ${
                 active
                   ? "bg-sidebar-accent text-white"
@@ -157,6 +173,16 @@ export default function Home() {
       </aside>
 
       <main className="mx-auto w-full max-w-[1500px] p-6 md:p-8">
+        <div className="mb-4 flex items-center gap-3 md:hidden">
+          <button
+            className="rounded-md border border-border bg-card p-2 text-foreground shadow-xs transition-colors hover:bg-muted"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open navigation"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <span className="font-display text-base font-semibold text-gray-900">API Quality Platform</span>
+        </div>
         <header className="mb-7 flex items-center justify-between gap-5">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-600">API Quality Platform</p>
