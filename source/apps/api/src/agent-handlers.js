@@ -28,6 +28,29 @@ export function agentServiceContext(serviceAccount) {
   };
 }
 
+// PLANNING handler — decides what to test.
+//
+// v1 is a DETERMINISTIC planner: run the project's existing test suite. This is honest and
+// valuable on its own ("autonomously run and track my API tests") and it sidesteps two things
+// a naive LLM-generate-then-run pipeline would hit: (a) the write-boundary invariant — an AI
+// candidate can't become a runnable TestCase without a human publish (T5), so the agent can
+// only run tests that already exist; (b) the D3 LLM-offload requirement — a deterministic
+// planner needs no model call, so nothing runs inline in the control loop.
+//
+// FOLLOW-UP (tracked): LLM-based smart selection (which subset to run, given the API spec +
+// recent failures) and generating candidate tests for coverage gaps (→ PENDING_REVIEW, never
+// auto-run). Those are the offloaded-LLM steps D3 describes; this v1 does not need them.
+export function createPlanHandler({ client }) {
+  return async (run) => {
+    if (run.plan?.testIds?.length) return { ready: true }; // already planned — idempotent on re-entry
+    // Only tests that have a runnable version; createRun requires versions[0].
+    const tests = await client.testCase.findMany({ where: { projectId: run.projectId, versions: { some: {} } }, select: { id: true } });
+    const testIds = tests.map((t) => t.id);
+    await client.agentRun.update({ where: { id: run.id }, data: { plan: { ...(run.plan || {}), testIds, planner: "deterministic-suite-v1" } } });
+    return { ready: true };
+  };
+}
+
 // The integration the outside voice flagged: the controller process has no ExecutionService.
 // Reconstruct a fully authenticated one for the agent SA so createRun inherits every control
 // (quota, secrets, pools, region, metering) rather than bypassing them.

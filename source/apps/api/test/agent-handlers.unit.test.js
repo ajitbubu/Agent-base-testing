@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDispatchHandler, agentServiceContext } from "../src/agent-handlers.js";
+import { createDispatchHandler, createPlanHandler, agentServiceContext } from "../src/agent-handlers.js";
 
 // Fake client: serviceAccount.findUnique + testRun.count with an optional status filter.
 // `runs` is the current set of dispatched test runs for the agent run under test.
@@ -35,6 +35,28 @@ test("agentServiceContext is kind:service scoped to the SA's org/project (no TES
   assert.equal(ctx.organizationId, "orgA");
   assert.equal(ctx.projectId, "projA");
   assert.deepEqual(ctx.projectRoles, []); // no elevated project role — CICD role only, which lacks TEST_WRITE
+});
+
+test("planner selects the project's versioned tests into plan.testIds and advances", async () => {
+  let written = null;
+  const client = {
+    testCase: { async findMany({ where }) { assert.equal(where.projectId, "proj"); assert.deepEqual(where.versions, { some: {} }); return [{ id: "t1" }, { id: "t2" }]; } },
+    agentRun: { async update({ where, data }) { written = { where, data }; } },
+  };
+  const handler = createPlanHandler({ client });
+  const result = await handler({ id: "ar1", projectId: "proj", plan: null });
+  assert.deepEqual(result, { ready: true });
+  assert.deepEqual(written.data.plan.testIds, ["t1", "t2"]);
+  assert.equal(written.data.plan.planner, "deterministic-suite-v1");
+});
+
+test("planner is idempotent — a run that already has a plan is not re-planned", async () => {
+  let updated = false;
+  const client = { testCase: { async findMany() { throw new Error("should not query"); } }, agentRun: { async update() { updated = true; } } };
+  const handler = createPlanHandler({ client });
+  const result = await handler({ id: "ar1", projectId: "proj", plan: { testIds: ["existing"] } });
+  assert.deepEqual(result, { ready: true });
+  assert.equal(updated, false);
 });
 
 test("empty plan advances immediately (nothing to dispatch)", async () => {
