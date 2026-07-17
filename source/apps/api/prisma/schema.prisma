@@ -184,6 +184,7 @@ model TestRun {
   idempotencyKey              String?             @map("idempotency_key")
   initiatedByUserId           String?             @map("initiated_by_user_id")
   initiatedByServiceAccountId String?             @map("initiated_by_service_account_id")
+  agentRunId                  String?             @map("agent_run_id") // set when dispatched by an AgentRun (D7 fan-in)
   cancelRequestedAt           DateTime?           @map("cancel_requested_at")
   timeoutAt                   DateTime?           @map("timeout_at")
   snapshot                    Json                @map("immutable_snapshot")
@@ -211,6 +212,7 @@ model TestRun {
   @@unique([organizationId, idempotencyKey])
   @@index([projectId, createdAt(sort: Desc)])
   @@index([organizationId, status, createdAt])
+  @@index([agentRunId, status]) // D7: one batched count of non-terminal runs per AgentRun
   @@map("test_runs")
 }
 
@@ -873,6 +875,32 @@ model AiGenerationJob {
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, projectId, status, createdAt])
   @@map("ai_generation_jobs")
+}
+
+// Agentic Phase 1: the orchestrator's durable session. Advanced one step per
+// controller tick via a CAS lock, never blocking (see docs/AGENTIC_PHASE1_EXECUTION_PLAN.md).
+// State machine (heal cut from Phase 1):
+//   PLANNING -> GENERATING -> DISPATCHED -> ANALYZING -> DONE
+//   any non-terminal -> FAILED
+// Scalar FKs (no relation objects) mirror AiGenerationJob — keeps the write tight.
+model AgentRun {
+  id               String    @id
+  organizationId   String    @map("organization_id")
+  projectId        String    @map("project_id")
+  serviceAccountId String    @map("service_account_id") // dedicated agent SA (D5) — attributable + revocable
+  status           String    @default("PLANNING")
+  trigger          String    @default("manual") // manual | ci
+  plan             Json? // what to test — filled by the planner step (T4)
+  error            String?
+  lockedAt         DateTime? @map("locked_at") // CAS claim lease; a stale lease is reaped
+  lockedBy         String?   @map("locked_by") // controller identity that holds the lease
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  completedAt      DateTime? @map("completed_at")
+
+  @@index([status, lockedAt]) // the hot path: claimable-session scan
+  @@index([organizationId, projectId, status])
+  @@map("agent_runs")
 }
 
 model AiGeneratedTest {
