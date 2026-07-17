@@ -22,6 +22,7 @@ function fakeClient(rows = []) {
       if (where.status.in && !where.status.in.includes(row.status)) return false;
       if (typeof where.status === "string" && row.status !== where.status) return false;
     }
+    if (where.createdAt?.lt && !(row.createdAt < where.createdAt.lt)) return false;
     // lockedAt as a direct equality guard (used by the CAS claim: lockedAt: <value read>)
     if ("lockedAt" in where && !where.OR) {
       const w = where.lockedAt;
@@ -155,6 +156,26 @@ test("sweep does NOT let an older parked run starve a younger ready run", async 
   await proc.sweep();
   assert.equal(client._store.find((r) => r.id === "old").status, "DISPATCHED"); // re-parked, not advanced
   assert.equal(client._store.find((r) => r.id === "young").status, "GENERATING"); // still advanced
+});
+
+test("reap force-fails a non-terminal run past the max duration, leaves fresh + terminal runs alone", async () => {
+  const now = new Date("2026-07-17T05:00:00Z");
+  const old = new Date(now.getTime() - 2 * 3600000); // 2h old, past the 1h max
+  const fresh = new Date(now.getTime() - 60000); // 1 min old
+  const client = fakeClient([
+    { id: "stuck", status: "DISPATCHED", createdAt: old },
+    { id: "young", status: "DISPATCHED", createdAt: fresh },
+    { id: "done", status: "DONE", createdAt: old }, // terminal — never reaped even if old
+  ]);
+  const proc = new AgentRunProcessor(client, { now: () => now });
+  const reaped = await proc.reap();
+  assert.equal(reaped, 1);
+  const byId = (id) => client._store.find((r) => r.id === id);
+  assert.equal(byId("stuck").status, "FAILED");
+  assert.match(byId("stuck").error, /exceeded max duration/);
+  assert.ok(byId("stuck").completedAt);
+  assert.equal(byId("young").status, "DISPATCHED"); // too fresh — left alone
+  assert.equal(byId("done").status, "DONE"); // terminal — untouched
 });
 
 test("N-safe: two controllers racing on the SAME snapshot, exactly one claims and advances", async () => {

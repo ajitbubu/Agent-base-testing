@@ -63,7 +63,7 @@ app.post("/internal/runs/:runId/progress", internalAuth, async (req, res) => {
 
 const port = Number(process.env.CONTROLLER_PORT || 4200); const server = app.listen(port, () => process.stdout.write(`${JSON.stringify({ level: "info", component: "execution-controller", message: "listening", port })}\n`));
 let stopping = false; let lastLoopAt = Date.now(); const LOOP_INTERVAL_MS = 1000; const LOOP_STALE_MS = 30000;
-const loop = async () => { while (!stopping) { lastLoopAt = Date.now(); try { await controller.reconcile(); while (!stopping && await controller.tick()) {} while (!stopping && await aiProcessor.tick()) {} if (!stopping) await agentProcessor.sweep(); } catch (error) { cleanupFailures += /cleanup/i.test(error.message) ? 1 : 0; process.stderr.write(`${JSON.stringify({ level: "error", component: "execution-controller", message: error.message })}\n`); } await new Promise((resolve) => setTimeout(resolve, LOOP_INTERVAL_MS)); } };
+const loop = async () => { while (!stopping) { lastLoopAt = Date.now(); try { await controller.reconcile(); while (!stopping && await controller.tick()) {} while (!stopping && await aiProcessor.tick()) {} if (!stopping) { await agentProcessor.reap(); await agentProcessor.sweep(); } } catch (error) { cleanupFailures += /cleanup/i.test(error.message) ? 1 : 0; process.stderr.write(`${JSON.stringify({ level: "error", component: "execution-controller", message: error.message })}\n`); } await new Promise((resolve) => setTimeout(resolve, LOOP_INTERVAL_MS)); } };
 const loopPromise = loop();
 // Drain the in-flight loop iteration before closing the DB/Redis clients, so the loop
 // never uses a client that shutdown() already closed ("The client is closed").

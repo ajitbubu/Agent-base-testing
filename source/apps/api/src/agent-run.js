@@ -52,15 +52,22 @@ export const isTerminal = (status) => TERMINAL_STATES.has(status);
 // crash mid-step never strands a run.
 export const DEFAULT_LEASE_MS = 60000;
 
+// A run that has not reached a terminal state within this window is force-failed. Guards the
+// one thing the lease can't: a run parked legitimately (DISPATCHED) whose dispatched test
+// runs never terminate — a dead worker, a run wedged in RETRYING. Without this, the AgentRun
+// parks forever. testRuns have their own timeouts, so this is a backstop, deliberately long.
+export const DEFAULT_MAX_RUN_MS = 3600000; // 1 hour
+
 export class AgentRunProcessor {
   // handlers: { PLANNING, GENERATING, DISPATCHED, ANALYZING } — each async (run) => { ready: boolean }.
   //   ready:true  → advance to the success-next state.
   //   ready:false → re-park at the same state (e.g. DISPATCHED waiting on runs to finish).
   //   throw       → the run is failed with the error message.
   // Default handlers advance immediately, so the skeleton walks the whole machine.
-  constructor(client, { handlers = {}, leaseMs = DEFAULT_LEASE_MS, controllerId = `ctl-${nanoid(6)}`, now = () => new Date() } = {}) {
+  constructor(client, { handlers = {}, leaseMs = DEFAULT_LEASE_MS, maxRunMs = DEFAULT_MAX_RUN_MS, controllerId = `ctl-${nanoid(6)}`, now = () => new Date() } = {}) {
     this.client = client;
     this.leaseMs = leaseMs;
+    this.maxRunMs = maxRunMs;
     this.controllerId = controllerId;
     this.now = now;
     this.handlers = { PLANNING: async () => ({ ready: true }), GENERATING: async () => ({ ready: true }), DISPATCHED: async () => ({ ready: true }), ANALYZING: async () => ({ ready: true }), ...handlers };
@@ -132,6 +139,19 @@ export class AgentRunProcessor {
       where: { id: run.id, status: run.status },
       data: { status: next, lockedAt: null, lockedBy: null, ...(isTerminal(next) ? { completedAt: now } : {}) },
     });
+  }
+
+  // Force-fail any non-terminal run older than maxRunMs. Called once per controller loop
+  // (like reconcile). A run whose dispatched tests never terminate parks forever otherwise.
+  async reap(maxRunMs = this.maxRunMs) {
+    const deadline = new Date(this.now().getTime() - maxRunMs);
+    const stuck = await this.client.agentRun.findMany({
+      where: { status: { in: ["PLANNING", "GENERATING", "DISPATCHED", "ANALYZING"] }, createdAt: { lt: deadline } },
+      orderBy: { createdAt: "asc" },
+      take: 50,
+    });
+    for (const run of stuck) await this.failRun(run.id, run.status, `AgentRun exceeded max duration (${maxRunMs}ms) while ${run.status}`);
+    return stuck.length;
   }
 
   async failRun(id, fromStatus, error) {
