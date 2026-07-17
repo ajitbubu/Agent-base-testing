@@ -66,31 +66,49 @@ export class AgentRunProcessor {
     this.handlers = { PLANNING: async () => ({ ready: true }), GENERATING: async () => ({ ready: true }), DISPATCHED: async () => ({ ready: true }), ANALYZING: async () => ({ ready: true }), ...handlers };
   }
 
-  // Claim one advanceable run and take at most one step. Returns true if it did work
-  // (so the controller can drain with `while (await tick()) {}`), false if none was claimable.
-  async tick() {
-    const now = this.now();
+  _claimable(now) {
     const staleBefore = new Date(now.getTime() - this.leaseMs);
-    const candidate = await this.client.agentRun.findFirst({
-      where: {
-        status: { in: ["PLANNING", "GENERATING", "DISPATCHED", "ANALYZING"] },
-        OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
-      },
-      orderBy: { createdAt: "asc" },
-    });
-    if (!candidate) return false;
+    return {
+      status: { in: ["PLANNING", "GENERATING", "DISPATCHED", "ANALYZING"] },
+      OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
+    };
+  }
 
-    // CAS-claim the lease: mirror reconcile()'s updateMany-with-unchanged-guard so with N
-    // controllers exactly one wins. The guard includes the same lockedAt we read, so a
-    // concurrent claim (or a fresh lease) makes this match zero rows.
+  // CAS-claim the lease: mirror reconcile()'s updateMany-with-unchanged-guard so with N
+  // controllers exactly one wins. The guard includes the same lockedAt we read, so a
+  // concurrent claim (or a fresh lease) makes this match zero rows.
+  async _claim(candidate, now) {
     const claimed = await this.client.agentRun.updateMany({
       where: { id: candidate.id, status: candidate.status, lockedAt: candidate.lockedAt },
       data: { lockedAt: now, lockedBy: this.controllerId },
     });
-    if (!claimed.count) return true; // lost the race; another controller has it, try again next tick
+    return claimed.count > 0;
+  }
 
-    await this.advanceClaimed(candidate);
+  // Claim one advanceable run and take at most one step. Returns true if a run was
+  // claimable (whether it advanced, re-parked, or failed), false if none was.
+  // Single-step helper — do NOT drive with `while (await tick()) {}`: a parked run stays
+  // claimable, so that would spin. The controller uses sweep() instead.
+  async tick() {
+    const now = this.now();
+    const candidate = await this.client.agentRun.findFirst({ where: this._claimable(now), orderBy: { createdAt: "asc" } });
+    if (!candidate) return false;
+    if (await this._claim(candidate, now)) await this.advanceClaimed(candidate);
     return true;
+  }
+
+  // Advance every currently-claimable run by AT MOST one step, then return the count
+  // touched. This is what the controller loop calls each tick. Bounded (take: limit) and
+  // one-step-per-run, so it never spins on a parked run and never starves younger runs —
+  // a parked run simply re-parks this pass and is retried next loop iteration.
+  async sweep(limit = 50) {
+    const now = this.now();
+    const candidates = await this.client.agentRun.findMany({ where: this._claimable(now), orderBy: { createdAt: "asc" }, take: limit });
+    let touched = 0;
+    for (const candidate of candidates) {
+      if (await this._claim(candidate, now)) { await this.advanceClaimed(candidate); touched += 1; }
+    }
+    return touched;
   }
 
   async advanceClaimed(run) {

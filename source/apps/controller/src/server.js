@@ -5,7 +5,9 @@ import { ExecutionController } from "../../api/src/execution.js";
 import { KubernetesExecutionProvider, LocalDockerExecutionProvider } from "../../api/src/execution-providers.js";
 import { AiGenerationProcessor } from "../../api/src/ai-generation.js";
 import { AiGateway } from "../../api/src/ai-gateway.js";
+import { AgentRunProcessor } from "../../api/src/agent-run.js";
 import { resolveSecretReferenceForPurpose, SecretProviderRegistry } from "../../api/src/secrets.js";
+import os from "node:os";
 
 const prisma = new PrismaClient();
 const queue = await new RedisExecutionQueue().connect();
@@ -14,6 +16,10 @@ const controller = new ExecutionController({ client: prisma, queue, providerReso
 const aiSecretRegistry = new SecretProviderRegistry();
 const aiGateway = new AiGateway(prisma, { maxRetries: Number(process.env.AI_GATEWAY_MAX_RETRIES || 2), credentialResolver: (reference, config) => resolveSecretReferenceForPurpose(prisma, aiSecretRegistry, { organizationId: config.organizationId, referenceUri: reference, purpose: "ai_provider_authentication" }) });
 const aiProcessor = new AiGenerationProcessor(prisma, { gateway: aiGateway });
+// Phase 1 agentic orchestrator. Handlers are the T1 no-op defaults for now; T3/T4 inject
+// the real plan/generate/dispatch/analyze steps. controllerId is stable per process so
+// lease ownership is attributable across N controllers.
+const agentProcessor = new AgentRunProcessor(prisma, { controllerId: `${os.hostname()}-${process.pid}` });
 let cleanupFailures = 0;
 const app = express(); app.use(express.json({ limit: "256kb" }));
 const internalToken = process.env.CONTROLLER_INTERNAL_TOKEN;
@@ -50,7 +56,7 @@ app.post("/internal/runs/:runId/progress", internalAuth, async (req, res) => {
 
 const port = Number(process.env.CONTROLLER_PORT || 4200); const server = app.listen(port, () => process.stdout.write(`${JSON.stringify({ level: "info", component: "execution-controller", message: "listening", port })}\n`));
 let stopping = false; let lastLoopAt = Date.now(); const LOOP_INTERVAL_MS = 1000; const LOOP_STALE_MS = 30000;
-const loop = async () => { while (!stopping) { lastLoopAt = Date.now(); try { await controller.reconcile(); while (!stopping && await controller.tick()) {} while (!stopping && await aiProcessor.tick()) {} } catch (error) { cleanupFailures += /cleanup/i.test(error.message) ? 1 : 0; process.stderr.write(`${JSON.stringify({ level: "error", component: "execution-controller", message: error.message })}\n`); } await new Promise((resolve) => setTimeout(resolve, LOOP_INTERVAL_MS)); } };
+const loop = async () => { while (!stopping) { lastLoopAt = Date.now(); try { await controller.reconcile(); while (!stopping && await controller.tick()) {} while (!stopping && await aiProcessor.tick()) {} if (!stopping) await agentProcessor.sweep(); } catch (error) { cleanupFailures += /cleanup/i.test(error.message) ? 1 : 0; process.stderr.write(`${JSON.stringify({ level: "error", component: "execution-controller", message: error.message })}\n`); } await new Promise((resolve) => setTimeout(resolve, LOOP_INTERVAL_MS)); } };
 const loopPromise = loop();
 // Drain the in-flight loop iteration before closing the DB/Redis clients, so the loop
 // never uses a client that shutdown() already closed ("The client is closed").

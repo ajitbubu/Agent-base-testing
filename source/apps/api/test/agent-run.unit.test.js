@@ -39,6 +39,12 @@ function fakeClient(rows = []) {
         if (orderBy?.createdAt === "asc") hits = hits.sort((a, b) => a.createdAt - b.createdAt);
         return hits[0] ? { ...hits[0] } : null;
       },
+      async findMany({ where, orderBy, take }) {
+        let hits = store.filter((r) => matches(r, where));
+        if (orderBy?.createdAt === "asc") hits = hits.sort((a, b) => a.createdAt - b.createdAt);
+        if (take) hits = hits.slice(0, take);
+        return hits.map((r) => ({ ...r }));
+      },
       async updateMany({ where, data }) {
         let count = 0;
         for (const row of store) if (matches(row, where)) { Object.assign(row, data); count += 1; }
@@ -122,4 +128,49 @@ test("crash-resume: a run with a stale lease is reclaimed and advances", async (
   assert.equal(worked, true);
   assert.equal(client._store[0].status, "ANALYZING"); // resumed past the crashed controller's lease
   assert.equal(client._store[0].lockedBy, null);
+});
+
+test("sweep advances every claimable run by exactly one step per call", async () => {
+  const client = fakeClient([
+    { id: "a", status: "PLANNING", createdAt: new Date(1) },
+    { id: "b", status: "GENERATING", createdAt: new Date(2) },
+    { id: "c", status: "DONE", createdAt: new Date(3) }, // terminal — not claimable
+  ]);
+  const proc = new AgentRunProcessor(client);
+  const touched = await proc.sweep();
+  assert.equal(touched, 2); // a and b, not the terminal c
+  assert.equal(client._store.find((r) => r.id === "a").status, "GENERATING");
+  assert.equal(client._store.find((r) => r.id === "b").status, "DISPATCHED");
+  assert.equal(client._store.find((r) => r.id === "c").status, "DONE");
+});
+
+test("sweep does NOT let an older parked run starve a younger ready run", async () => {
+  // The classic drain bug: oldest run is parked (DISPATCHED not ready). A while(tick())
+  // drain would stop there forever; sweep advances the younger run in the same pass.
+  const client = fakeClient([
+    { id: "old", status: "DISPATCHED", createdAt: new Date(1) },
+    { id: "young", status: "PLANNING", createdAt: new Date(2) },
+  ]);
+  const proc = new AgentRunProcessor(client, { handlers: { DISPATCHED: async () => ({ ready: false }) } });
+  await proc.sweep();
+  assert.equal(client._store.find((r) => r.id === "old").status, "DISPATCHED"); // re-parked, not advanced
+  assert.equal(client._store.find((r) => r.id === "young").status, "GENERATING"); // still advanced
+});
+
+test("N-safe: two controllers racing on the SAME snapshot, exactly one claims and advances", async () => {
+  const client = fakeClient([{ id: "r1", status: "PLANNING", createdAt: new Date(1) }]);
+  const now = new Date("2026-07-17T02:00:00Z");
+  const a = new AgentRunProcessor(client, { controllerId: "A", now: () => now });
+  const b = new AgentRunProcessor(client, { controllerId: "B", now: () => now });
+  // Both controllers read the same claimable snapshot (the race window), then both attempt
+  // the CAS claim on it. The lockedAt guard means exactly one wins.
+  const snapshot = { ...client._store[0] };
+  const aWon = await a._claim(snapshot, now);
+  const bWon = await b._claim(snapshot, now);
+  assert.equal(aWon, true);
+  assert.equal(bWon, false); // b's guard (lockedAt: null) no longer matches — a holds the lease
+  assert.equal(client._store[0].lockedBy, "A");
+  // The winner advances exactly once; the loser is a no-op.
+  await a.advanceClaimed(snapshot);
+  assert.equal(client._store[0].status, "GENERATING");
 });
