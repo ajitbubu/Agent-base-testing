@@ -6,6 +6,7 @@ import { KubernetesExecutionProvider, LocalDockerExecutionProvider } from "../..
 import { AiGenerationProcessor } from "../../api/src/ai-generation.js";
 import { AiGateway } from "../../api/src/ai-gateway.js";
 import { AgentRunProcessor } from "../../api/src/agent-run.js";
+import { createDispatchHandler } from "../../api/src/agent-handlers.js";
 import { resolveSecretReferenceForPurpose, SecretProviderRegistry } from "../../api/src/secrets.js";
 import os from "node:os";
 
@@ -16,10 +17,13 @@ const controller = new ExecutionController({ client: prisma, queue, providerReso
 const aiSecretRegistry = new SecretProviderRegistry();
 const aiGateway = new AiGateway(prisma, { maxRetries: Number(process.env.AI_GATEWAY_MAX_RETRIES || 2), credentialResolver: (reference, config) => resolveSecretReferenceForPurpose(prisma, aiSecretRegistry, { organizationId: config.organizationId, referenceUri: reference, purpose: "ai_provider_authentication" }) });
 const aiProcessor = new AiGenerationProcessor(prisma, { gateway: aiGateway });
-// Phase 1 agentic orchestrator. Handlers are the T1 no-op defaults for now; T3/T4 inject
-// the real plan/generate/dispatch/analyze steps. controllerId is stable per process so
-// lease ownership is attributable across N controllers.
-const agentProcessor = new AgentRunProcessor(prisma, { controllerId: `${os.hostname()}-${process.pid}` });
+// Phase 1 agentic orchestrator. DISPATCHED runs real tests via createRun (T3); PLANNING /
+// GENERATING / ANALYZING are still the T1 no-op defaults until T4 wires the LLM job offload.
+// controllerId is stable per process so lease ownership is attributable across N controllers.
+const agentProcessor = new AgentRunProcessor(prisma, {
+  controllerId: `${os.hostname()}-${process.pid}`,
+  handlers: { DISPATCHED: createDispatchHandler({ client: prisma, queue }) },
+});
 let cleanupFailures = 0;
 const app = express(); app.use(express.json({ limit: "256kb" }));
 const internalToken = process.env.CONTROLLER_INTERNAL_TOKEN;
