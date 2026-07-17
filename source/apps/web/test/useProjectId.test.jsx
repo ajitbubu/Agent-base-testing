@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { renderHook, waitFor, act } from "@testing-library/react";
 import * as api from "@/lib/api";
 
 // useProjectId resolves the current project three ways: ?projectId= wins, else the
@@ -20,6 +20,9 @@ describe("useProjectId", () => {
     vi.spyOn(api, "apiFetch").mockResolvedValue([{ id: "first-project" }]);
     const { result } = renderHook(() => useProjectId());
     expect(result.current).toBe("explicit-project");
+    // The param wins immediately, but useApi still fires /api/projects — flush that
+    // pending setState so it doesn't warn or leak into the next test.
+    await act(async () => {});
   });
 
   test("falls back to the first project when no param is set", async () => {
