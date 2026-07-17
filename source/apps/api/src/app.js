@@ -326,6 +326,36 @@ export function createApp({ client = prisma, fetchImpl = fetch, identityProvider
     const { run, duplicate } = await req.executionService.createRun(req.body || {}, req.get("idempotency-key"));
     res.status(202).json({ id: run.id, status: run.status, duplicate });
   }));
+  // Agentic Phase 1: start / inspect autonomous orchestration runs. Creating one is a
+  // RUN_EXECUTE action; the orchestrator (in the controller) then plans, dispatches and
+  // tracks. The agent acts as an explicit dedicated service account (D5) — required in the
+  // body so every agent action is attributable and independently revocable.
+  app.post("/api/projects/:projectId/agent-runs", asyncRoute(async (req, res) => {
+    const projectId = req.params.projectId;
+    await req.repository.getProject(projectId).then((project) => { if (!project) throw new NotFoundError("Project"); });
+    requirePermission(req.auth, Permissions.RUN_EXECUTE, projectId);
+    const serviceAccountId = req.body?.serviceAccountId;
+    if (!serviceAccountId) throw new ValidationError("serviceAccountId is required (the dedicated agent identity)");
+    const serviceAccount = await client.serviceAccount.findFirst({ where: { id: serviceAccountId, organizationId: req.auth.organizationId } });
+    if (!serviceAccount) throw new NotFoundError("Service account");
+    if (serviceAccount.projectId && serviceAccount.projectId !== projectId) throw new ValidationError("Service account is scoped to a different project");
+    // Explicit testIds skip the planner; otherwise PLANNING selects the project's suite.
+    const testIds = Array.isArray(req.body?.testIds) ? req.body.testIds.filter((id) => typeof id === "string") : null;
+    const trigger = req.body?.trigger === "ci" ? "ci" : "manual";
+    const agentRun = await client.agentRun.create({ data: { id: nanoid(), organizationId: req.auth.organizationId, projectId, serviceAccountId, trigger, ...(testIds?.length ? { plan: { testIds, planner: "explicit" } } : {}) } });
+    res.status(202).json({ id: agentRun.id, status: agentRun.status });
+  }));
+  app.get("/api/projects/:projectId/agent-runs", asyncRoute(async (req, res) => {
+    requirePermission(req.auth, Permissions.RUN_READ, req.params.projectId);
+    res.json(await client.agentRun.findMany({ where: { organizationId: req.auth.organizationId, projectId: req.params.projectId }, orderBy: { createdAt: "desc" }, take: 50 }));
+  }));
+  app.get("/api/agent-runs/:agentRunId", asyncRoute(async (req, res) => {
+    const agentRun = await client.agentRun.findFirst({ where: { id: req.params.agentRunId, organizationId: req.auth.organizationId } });
+    if (!agentRun) throw new NotFoundError("Agent run");
+    requirePermission(req.auth, Permissions.RUN_READ, agentRun.projectId);
+    const runs = await client.testRun.findMany({ where: { agentRunId: agentRun.id }, select: { id: true, testCaseId: true, status: true, createdAt: true, completedAt: true }, orderBy: { createdAt: "asc" } });
+    res.json({ ...agentRun, dispatchedRuns: runs });
+  }));
   app.post("/api/tests/:testId/run", asyncRoute(async (req, res) => {
     const { run, duplicate } = await req.executionService.createRun({ ...req.body, testId: req.params.testId }, req.get("idempotency-key"));
     res.status(202).json({ id: run.id, status: run.status, duplicate });
