@@ -1,5 +1,5 @@
 import { validateTestDefinition } from "@aqp/test-schema";
-import { NotFoundError, ValidationError } from "./errors.js";
+import { NotFoundError, ValidationError, AuthorizationError } from "./errors.js";
 import { summarizeOpenApi } from "./openapi.js";
 import { Permissions, effectivePermissions, requirePermission, requireProject } from "./authorization.js";
 
@@ -43,6 +43,12 @@ export class ControlPlaneService {
     const validation = validateTestDefinition(input);
     if (!validation.valid) throw new ValidationError("Invalid test definition", validation.errors);
     if (!input.projectId) throw new ValidationError("projectId is required", ["projectId is required."]);
+    // Write-boundary invariant (Phase 1 agentic, D4): a service/agent principal can NEVER
+    // author a canonical test — its output must go through the AI review queue as a
+    // PENDING_REVIEW candidate and be published by a human. Enforced explicitly here, not
+    // merely by the CICD role lacking TEST_WRITE, so the guarantee survives a future role
+    // change. This is the lock the autonomous agent could otherwise reach (repository.saveTest).
+    if (this.auth?.kind === "service") throw new AuthorizationError("Service principals cannot author canonical tests; agent output must go through the review queue");
     await requireProject(this.repository, this.auth, input.projectId, Permissions.TEST_WRITE);
     const saved = await this.repository.saveTest(input);
     if (!saved) throw new NotFoundError("Project");

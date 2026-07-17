@@ -33,6 +33,11 @@ async function seed() {
     await prisma.projectRoleAssignment.upsert({ where: { projectId_userId: { projectId: "project-demo", userId } }, update: { role }, create: { projectId: "project-demo", userId, role } });
   }
   await prisma.serviceAccount.upsert({ where: { id: "service-ci-demo" }, update: { name: "Demo CI" }, create: { id: "service-ci-demo", organizationId: "org-demo", projectId: "project-demo", name: "Demo CI" } });
+  // Dedicated identity for the agentic orchestrator (Phase 1, D5): distinct from CI so agent
+  // actions are attributable in the audit trail and independently revocable — revoking this
+  // stops the agent without touching CI. Reuses the CICD_SERVICE_ACCOUNT role (RUN_EXECUTE,
+  // no TEST_WRITE), so the agent can run tests but never author canonical ones.
+  await prisma.serviceAccount.upsert({ where: { id: "service-agent-demo" }, update: { name: "Demo Agent Orchestrator" }, create: { id: "service-agent-demo", organizationId: "org-demo", projectId: "project-demo", name: "Demo Agent Orchestrator" } });
   await prisma.executionPool.upsert({ where: { id: "pool-local-demo" }, update: { enabled: true, capabilities: ["FUNCTIONAL", "CONTRACT", "SECURITY", "PERFORMANCE", "GRAPHQL", "MESSAGING", "DATABASE"] }, create: { id: "pool-local-demo", organizationId: "org-demo", name: "Local Docker Development", type: "TENANT", provider: "LOCAL_DOCKER", capabilities: ["FUNCTIONAL", "CONTRACT", "SECURITY", "PERFORMANCE", "GRAPHQL", "MESSAGING", "DATABASE"], namespace: "aqp-demo", restrictedNetwork: true } });
   await prisma.networkPolicyProfile.upsert({ where: { poolId: "pool-local-demo" }, update: { restricted: true }, create: { id: "network-policy-local-demo", organizationId: "org-demo", projectId: "project-demo", poolId: "pool-local-demo", name: "Default deny demo policy", restricted: true, allowDns: true, egressAllowlist: [] } });
   await prisma.executionResourceProfile.upsert({ where: { poolId: "pool-local-demo" }, update: {}, create: { id: "resource-profile-local-demo", organizationId: "org-demo", poolId: "pool-local-demo", name: "Default isolated worker" } });
