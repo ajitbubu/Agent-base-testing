@@ -1,0 +1,4 @@
+{
+  "$comment": "Project-scoped MCP servers, shared with the team via git. Add servers under 'mcpServers'. Never commit credentials here — use ${ENV_VAR} placeholders resolved from your shell/.env, and keep real secrets in CLAUDE.local.md or the environment. Example (commented pattern) for the local Postgres: a postgres MCP server pointed at DATABASE_URL. Left empty by default so no server auto-starts.",
+  "mcpServers": {}
+}

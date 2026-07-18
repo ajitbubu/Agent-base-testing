@@ -1,3 +1,7 @@
 .gstack/
 node_modules/
 *.log
+
+# Claude Code — personal, machine-local (not shared)
+/CLAUDE.local.md
+/.claude/settings.local.json
