@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { PageHeader, Panel, MetricRow, Metric, Row, Muted, Json, StatusBadge } from "@/components/console";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,11 +21,37 @@ export default function AiWorkspacePage() {
   const { data: costs } = useApi("/api/ai/costs", { fallback: null });
   const { data: evaluations } = useApi("/api/ai/evaluations", { fallback: [] });
   const { data: maintenance } = useApi(scoped(`/api/projects/${projectId}/maintenance-recommendations`), { fallback: [], enabled: !!projectId });
+  const { data: agentRuns, reload: reloadAgentRuns } = useApi(scoped(`/api/projects/${projectId}/agent-runs`), { fallback: [], enabled: !!projectId });
+  const { data: serviceAccounts } = useApi(scoped(`/api/projects/${projectId}/service-accounts`), { fallback: [], enabled: !!projectId });
+  const firstAgentRunId = (agentRuns || [])[0]?.id;
+  const { data: agentRunDetail } = useApi(firstAgentRunId ? `/api/agent-runs/${firstAgentRunId}` : null, { fallback: null, enabled: !!firstAgentRunId });
 
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [generation, setGeneration] = useState(null);
   const [actionError, setActionError] = useState("");
+  const [agentSa, setAgentSa] = useState("");
+  const [agentBusy, setAgentBusy] = useState(false);
+
+  // Default the "run as" picker to a dedicated agent account when one exists, else the first.
+  const selectedSa = agentSa || (serviceAccounts || []).find((s) => /agent/i.test(s.name))?.id || (serviceAccounts || [])[0]?.id || "";
+  // Poll while the newest run is still working, so the panel shows live progress.
+  const latestAgentStatus = (agentRuns || [])[0]?.status;
+  const agentActive = latestAgentStatus && !["DONE", "FAILED"].includes(latestAgentStatus);
+  useEffect(() => {
+    if (!agentActive) return undefined;
+    const t = setInterval(() => reloadAgentRuns(), 2000);
+    return () => clearInterval(t);
+  }, [agentActive, reloadAgentRuns]);
+
+  async function startAgentRun() {
+    if (!projectId || !selectedSa) return;
+    setAgentBusy(true); setActionError("");
+    try {
+      await apiPost(`/api/projects/${projectId}/agent-runs`, { serviceAccountId: selectedSa });
+      setTimeout(reloadAgentRuns, 600);
+    } catch (e) { setActionError(e.message); } finally { setAgentBusy(false); }
+  }
 
   async function generate() {
     if (!projectId) return;
@@ -43,6 +69,37 @@ export default function AiWorkspacePage() {
       <PageHeader eyebrow="AI Workspace" title="Generation, review & governance"
         description="AI drafts candidates; humans review and publish. Candidates are never executed or published automatically." />
       {actionError && <div className="mb-4 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-3 text-sm text-red-700">{actionError}</div>}
+
+      <div className="mb-4">
+        <Panel title="Autonomous agent runs" description="The agent plans, dispatches, and tracks this project's tests under your governance policy — it can never publish, only propose.">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <label htmlFor="agent-sa" className="text-sm text-muted-foreground">Run as</label>
+            <select id="agent-sa" aria-label="Agent service account" value={selectedSa} onChange={(e) => setAgentSa(e.target.value)}
+              className="rounded-md border border-border bg-card px-2.5 py-1.5 text-sm text-foreground shadow-xs">
+              {!(serviceAccounts || []).length && <option value="">No service accounts</option>}
+              {(serviceAccounts || []).map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
+            </select>
+            <Button onClick={startAgentRun} disabled={agentBusy || !projectId || !selectedSa}>{agentBusy ? "Starting…" : "Start agent run"}</Button>
+            {agentActive && <span className="text-sm text-muted-foreground">Running… live</span>}
+          </div>
+          {(agentRuns || []).slice(0, 5).map((run) => (
+            <Row key={run.id} title={`Run ${run.id.slice(0, 8)}`}
+              meta={<StatusBadge status={String(run.status).toLowerCase()}>{run.status}</StatusBadge>}
+              detail={`${run.plan?.planner || "planning…"} · ${run.trigger} · ${(run.plan?.testIds || []).length || 0} test(s)`} />
+          ))}
+          {!(agentRuns || []).length && <Muted>No agent runs yet. Start one to autonomously run this project&apos;s test suite.</Muted>}
+          {agentRunDetail && (agentRunDetail.dispatchedRuns || []).length > 0 && (
+            <div className="mt-3">
+              <h3 className="mb-2 font-display text-base font-semibold text-gray-900">Latest run · dispatched tests</h3>
+              {(agentRunDetail.dispatchedRuns || []).map((r) => (
+                <Row key={r.id} title={r.testCaseId}
+                  meta={<StatusBadge status={String(r.status).toLowerCase()}>{r.status}</StatusBadge>}
+                  detail={r.completedAt ? "completed" : "running"} />
+              ))}
+            </div>
+          )}
+        </Panel>
+      </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel title="AI test generation" description="Candidates are schema validated, risk scored, and held for human review.">

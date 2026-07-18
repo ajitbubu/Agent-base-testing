@@ -349,6 +349,12 @@ export function createApp({ client = prisma, fetchImpl = fetch, identityProvider
     requirePermission(req.auth, Permissions.RUN_READ, req.params.projectId);
     res.json(await client.agentRun.findMany({ where: { organizationId: req.auth.organizationId, projectId: req.params.projectId }, orderBy: { createdAt: "desc" }, take: 50 }));
   }));
+  // Service accounts usable as an agent identity for this project — populates the "run as"
+  // picker. Read-only, id/name only (no secrets).
+  app.get("/api/projects/:projectId/service-accounts", asyncRoute(async (req, res) => {
+    requirePermission(req.auth, Permissions.RUN_READ, req.params.projectId);
+    res.json(await client.serviceAccount.findMany({ where: { organizationId: req.auth.organizationId, OR: [{ projectId: req.params.projectId }, { projectId: null }] }, select: { id: true, name: true }, orderBy: { name: "asc" } }));
+  }));
   app.get("/api/agent-runs/:agentRunId", asyncRoute(async (req, res) => {
     const agentRun = await client.agentRun.findFirst({ where: { id: req.params.agentRunId, organizationId: req.auth.organizationId } });
     if (!agentRun) throw new NotFoundError("Agent run");
