@@ -268,6 +268,15 @@ export function createApp({ client = prisma, fetchImpl = fetch, identityProvider
   app.get("/api/projects/:projectId", asyncRoute(async (req, res) => res.json(await req.service.getProject(req.params.projectId))));
   app.get("/api/projects/:projectId/tests", asyncRoute(async (req, res) => res.json(await req.service.listTests(req.params.projectId))));
   app.post("/api/tests", asyncRoute(async (req, res) => res.status(201).json(await req.service.saveTest(req.body))));
+  app.get("/api/tests/:testId/export", asyncRoute(async (req, res) => {
+    const exported = await req.service.exportTest(req.params.testId, { format: req.query.format });
+    if (req.query.download === "1") {
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${exported.filename}"`);
+      return res.send(exported.code);
+    }
+    return res.json(exported);
+  }));
   app.get("/api/projects/:projectId/runs", asyncRoute(async (req, res) => res.json(await req.executionService.listRuns(req.params.projectId))));
   app.get("/api/projects/:projectId/test-runs", asyncRoute(async (req, res) => res.json(await req.executionService.listRuns(req.params.projectId))));
   app.get("/api/projects/:projectId/api-definitions", asyncRoute(async (req, res) => res.json(await req.service.listApiDefinitions(req.params.projectId))));

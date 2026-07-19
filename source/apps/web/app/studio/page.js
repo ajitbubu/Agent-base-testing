@@ -5,7 +5,7 @@ import { StatusBadge, Muted, Json } from "@/components/console";
 import { Button } from "@/components/ui/button";
 import { useProjectId } from "@/hooks/useProjectId";
 import { useApi } from "@/hooks/useApi";
-import { apiPost } from "@/lib/api";
+import { apiPost, apiFetch } from "@/lib/api";
 import { Send, Bot, Radio } from "lucide-react";
 
 // Agent Studio — a three-pane cockpit: chat (left) drives an autonomous agent run, the live view
@@ -48,6 +48,34 @@ export default function StudioPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("steps");
+
+  // Open-source code export (roadmap E1): fetch the runnable Playwright code for
+  // the test the agent ran. Read-only; the user owns the output — download it and
+  // it runs with zero dependency on this platform.
+  const [exported, setExported] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const testCaseId = testRun?.testCaseId || null;
+  useEffect(() => { setExported(null); }, [testCaseId]);
+  useEffect(() => {
+    if (tab !== "export" || !testCaseId) return undefined;
+    let cancelled = false;
+    setExported(null); setExporting(true);
+    apiFetch(`/api/tests/${testCaseId}/export`)
+      .then((r) => { if (!cancelled) setExported(r); })
+      .catch((e) => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) setExporting(false); });
+    return () => { cancelled = true; };
+  }, [tab, testCaseId]);
+
+  function downloadExport() {
+    if (!exported) return;
+    const blob = new Blob([exported.code], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = exported.filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   const agentActive = runDetail && AGENT_ACTIVE.includes(runDetail.status);
   useEffect(() => {
@@ -156,7 +184,7 @@ export default function StudioPage() {
             icon={null}
             title={
               <span className="flex gap-1">
-                {["steps", "code"].map((t) => (
+                {["steps", "code", "export"].map((t) => (
                   <button key={t} onClick={() => setTab(t)} className={`rounded px-2 py-0.5 text-sm capitalize ${tab === t ? "bg-accent font-semibold text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}>{t}</button>
                 ))}
               </span>
@@ -185,6 +213,21 @@ export default function StudioPage() {
               </div>
             ))}
             {tab === "code" && steps.length > 0 && <Json value={testRun.snapshot} />}
+            {tab === "export" && (
+              <div className="flex min-h-0 flex-col gap-2">
+                {!testCaseId && <Muted>Run a test to export it as runnable, open-source code you own — no lock-in.</Muted>}
+                {testCaseId && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs text-muted-foreground">Runnable Playwright code — yours to keep.</p>
+                      <Button size="sm" onClick={downloadExport} disabled={!exported}>Download{exported ? ` ${exported.filename}` : ""}</Button>
+                    </div>
+                    {exporting && <Muted>Generating…</Muted>}
+                    {exported && <pre className="overflow-auto rounded-md bg-muted p-3 text-xs leading-relaxed text-gray-800">{exported.code}</pre>}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </Pane>
       </div>

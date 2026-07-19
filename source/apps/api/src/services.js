@@ -1,4 +1,5 @@
 import { validateTestDefinition } from "@aqp/test-schema";
+import { exportTest } from "./test-export.js";
 import { NotFoundError, ValidationError, AuthorizationError } from "./errors.js";
 import { summarizeOpenApi } from "./openapi.js";
 import { Permissions, effectivePermissions, requirePermission, requireProject } from "./authorization.js";
@@ -53,6 +54,16 @@ export class ControlPlaneService {
     const saved = await this.repository.saveTest(input);
     if (!saved) throw new NotFoundError("Project");
     return saved;
+  }
+
+  // Open-source code export (roadmap E1): a canonical test → runnable code the
+  // user owns. Read-only — gated on TEST_READ for the owning project, org-scoped
+  // by the repository. No write-boundary concern (it produces text, never a test).
+  async exportTest(testId, { format } = {}) {
+    const test = await this.repository.getTest(testId);
+    if (!test) throw new NotFoundError("Test");
+    await requireProject(this.repository, this.auth, test.projectId, Permissions.TEST_READ);
+    return exportTest(test, { format });
   }
 
   async importApiDefinition(projectId, document) {

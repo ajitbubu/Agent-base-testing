@@ -54,6 +54,23 @@ describe("Agent Studio three-pane cockpit", () => {
     expect(screen.getByText((_, el) => el?.tagName === "LI" && /Assert\s+status\s+equals\s+200/.test(el.textContent.replace(/\s+/g, " ")))).toBeVisible();
   });
 
+  test("export tab shows runnable code the user owns", async () => {
+    const EXPORT = { format: "playwright", filename: "get-todo.spec.js", code: "import { test, expect } from \"@playwright/test\";\ntest(\"Get todo\", async ({ request }) => {});" };
+    vi.spyOn(api, "apiFetch").mockImplementation(async (path) => {
+      if (path === "/api/projects") return PROJECTS;
+      if (path.endsWith("/service-accounts")) return SERVICE_ACCOUNTS;
+      if (path.endsWith("/agent-runs")) return [AGENT_RUN];
+      if (path.startsWith("/api/agent-runs/")) return AGENT_RUN;
+      if (path.includes("/export")) return EXPORT;
+      if (path.startsWith("/api/test-runs/")) return { ...TEST_RUN, testCaseId: "sample-get-todo" };
+      return [];
+    });
+    render(<StudioPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "export" }));
+    await waitFor(() => expect(screen.getByText(/@playwright\/test/)).toBeVisible());
+    expect(screen.getByRole("button", { name: /Download get-todo\.spec\.js/ })).toBeVisible();
+  });
+
   test("empty state prompts to start a run", async () => {
     mockApi({ agentRuns: [], runDetail: null, testRun: null });
     render(<StudioPage />);
