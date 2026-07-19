@@ -118,20 +118,44 @@ its authorized target**:
 build the run's `egressAllowlist` from *only* those — never `0.0.0.0/0`. So a browser reaches the
 site under test and nothing else. The container still runs `--cap-drop=ALL`,
 `--security-opt=no-new-privileges`, non-root, ephemeral, no mounted secrets, on a dedicated network
-namespace — the *only* relaxation vs the API sandbox is "egress to the resolved target CIDRs + DNS,"
-and it's per-run and pinned.
+namespace.
 
-Open threat questions to settle before build (flag for `security-auditor`):
-- **Redirects / third-party resources.** A page loads CDNs, trackers, auth redirects — hosts outside
-  the pinned CIDR. Decide: block them (test breaks on legit third-party assets) vs. a curated
-  allowlist of common infra vs. a per-run "declared additional origins" field. This is the hardest
-  practical question and it has no clean answer; it needs a product decision, not just code.
-- **SSRF via navigation.** The target could redirect to `169.254.169.254` (cloud metadata) or an
-  internal RFC1918 address. The egress allowlist must exclude link-local/RFC1918 ranges even if a
-  redirect resolves there.
-- **DNS rebinding.** Resolve-and-pin at dispatch, and pin the browser to the resolved IP (not re-
-  resolving mid-run), or an attacker's DNS flips the target to an internal host after the allowlist
-  is built.
+**Corrected after the security review (see "Security review" below) — these are CODE requirements,
+not product decisions, and are BLOCKING for Phase 2a:**
+
+- **BROWSER runs must be Kubernetes-only (pod-per-run isolation) in Phase 2a.** Per-run egress
+  pinning is applied ONLY in the `KUBERNETES` dispatch branch (`execution.js:189`, via
+  `buildNetworkPolicy`). `LOCAL_DOCKER` (`execution-providers.js:66`) fixes the container network at
+  construction (`--network=<none|bridge>`) and never reads `effectiveEgressPolicy` — so the "pinned
+  CIDR" is computed and ignored. Exclude `LOCAL_DOCKER` from `BROWSER` pool selection in
+  `createRun` until a Docker-path enforcement primitive (per-run user-defined network + nftables
+  keyed to the resolved CIDR) exists. Also force `dispatchIsolated` (pod-per-run) for BROWSER — the
+  shared-worker `/execute` path has no per-run container boundary, unacceptable for the one workload
+  that runs untrusted, attacker-influenced native code.
+- **`validateEgressPolicy` must gain a hard, non-configurable denylist** (`execution-providers.js:24`
+  today only rejects literal `*`/`0.0.0.0/0`/`::/0`). Reject link-local/metadata
+  (`169.254.0.0/16`, `fd00:ec2::/*`, `100.100.100.200`), all RFC1918 (`10/8`, `172.16/12`,
+  `192.168/16`), CGNAT (`100.64/10`), loopback (`127/8`, `::1`), and IPv4-mapped forms
+  (`::ffff:169.254.x`) — regardless of `restrictedProduction` and regardless of whether the entry
+  came from the pinned target or a declared additional origin. Without this, an attacker-controlled
+  DNS answer of `169.254.169.254` for the target host sails through and becomes an allowed egress.
+- **Granted CIDRs must be single-address `/32` (or `/128`)**, and resolution must happen immediately
+  before dispatch (not at `createRun` time — the two are decoupled by queueing/retry). A `/32` grant
+  makes the network layer fail closed on DNS rebinding even if Chromium re-resolves mid-run. Pin
+  Chromium to the resolved IP (`--host-resolver-rules`) as belt-and-suspenders.
+- **Chromium's own process sandbox is a SECOND relaxation the first draft missed.** In a hardened
+  container (cap-drop + no-new-privileges) Chromium's setuid/userns sandbox often fails to init,
+  and the common workaround is `--no-sandbox` — which removes renderer isolation for the exact
+  workload (arbitrary adversarial pages) that needs it most. Before build: verify unprivileged
+  userns actually works with the browser pool's runtime, OR budget for gVisor/Kata-class isolation
+  for the browser pool specifically. Do not silently ship `--no-sandbox`.
+- **Third-party resources / declared additional origins** (the hardest practical question, no clean
+  answer — needs a product call *and* a prototype against real sites): whatever escape hatch is
+  chosen, each additional origin MUST go through the identical resolve → denylist → `/32`-pin
+  pipeline as the primary target, or it becomes the SSRF bypass of choice.
+- **The `authorizedTarget` reuse does NOT bring SSRF protection along.** The security engine's defense
+  is `fetch(..., { redirect: "manual" })` (`engines.js:89`); a real browser must follow redirects, so
+  the entire SSRF burden shifts to the network denylist above. State this so nobody assumes otherwise.
 
 ### 4. Schema extension (edit closed enums)
 
@@ -157,11 +181,21 @@ The model fits (`ExecutionArtifact` `schema.prisma:1788` — `contentType`, `sto
   cap, and `redacted !== true` rejects unredacted uploads (`runners.js:62`). A shared-worker browser
   engine needs either a new worker artifact channel or small artifacts inlined in the result JSON.
   Video/trace will blow the 10 MB cap — needs object storage + a size bump for those types.
-- **Image redaction does not exist.** Masking is JSON-only (`maskingEngine.forArtifact` operates on
-  structured data). A screenshot of a live page can contain secrets/PII, and `redacted === true` is
-  required to upload. **This is a build item, not a reuse** — at minimum a policy ("screenshots only
-  on non-sensitive pages" / opt-in), ideally DOM-level masking (hide flagged selectors before
-  capture). Do not ship screenshots-of-arbitrary-pages without resolving this.
+- **Image redaction does not exist, and the `redacted` flag is a self-asserted rubber stamp.**
+  `persistArtifact` (`runners.js:62`) requires `input.redacted === true`, but that is a
+  *caller-supplied boolean* — `maskingEngine` is JSON-only (recurses object entries; has no concept
+  of pixels), so nothing verifies an image was actually redacted. Worse: the evidence bundle
+  republishes the flag verbatim (`evidence.js:30`), so an unredacted screenshot of a live page —
+  session token, autofilled password — can enter an audit-grade bundle *attested as redacted*, which
+  is worse than no redaction. **Requirement:** for any `contentType` other than `application/json`,
+  `redacted: true` must NOT be caller-declared — it must be the output of a server-side/at-capture
+  masking pass (DOM-selector masking before the screenshot, flagged fields hidden). Until that
+  exists, the browser artifact channel must refuse non-JSON uploads outright.
+- **Redaction scope is trace + video, not just screenshots.** A login test types the plaintext
+  secret via `page.fill`, so it lands in the DOM, screenshots, video, AND the Playwright trace (a zip
+  with full request/response bodies + `Authorization`/`Cookie` headers). The existing
+  `redactResolvedSecrets` (`secret-runtime.js`) scrubs the *result JSON* only — it can't touch a
+  binary trace. The §3/§5 redaction decision must cover trace/video before any of them are retained.
 
 ### 6. Live viewport (the Studio center pane)
 
@@ -177,9 +211,17 @@ opens a WebSocket to that gateway and paints frames into the reserved browser-ch
 built in `studio/page.js`). Frames bypass the DB entirely. Coarse step-progress (which step, %) can
 still ride the existing `ExecutionEvent`/SSE path as an overlay.
 
-Security note: the frame relay must be auth'd + tenant-scoped (only the run's owner sees its
-viewport), and frames are the same PII risk as screenshots — the redaction decision (§5) applies to
-the live stream too.
+**Security (from the review — the WS relay bypasses every existing tenant/audit control):** today's
+SSE endpoint enforces tenant scoping by calling `executionService.getRun` →
+`requirePermission(RUN_READ, projectId)` before streaming (`app.js:371`). A DB-bypassing WS relay
+inherits none of that unless it's rebuilt. And a naive WS auth commonly falls back to a
+token-in-URL (leaks to logs/proxies/referrers) because the upgrade request can't carry the bearer
+header. **Requirement:** mint a short-lived, single-use **viewer ticket** via an authenticated REST
+call that runs the same `requirePermission(RUN_READ, projectId)` check and is scoped to one `runId`;
+the relay accepts only that ticket. **Write an audit event on connect** (mirror the
+`secretAccessEvent` pattern, `secrets.js:87`) so "who watched this live run" is attributable — the
+live viewport carries the same secret/PII risk as a screenshot but, unlike a stored artifact, leaves
+no record today. Not a nicety: this is the channel most likely to carry a live-typed credential.
 
 ## Build vs integrate
 
@@ -197,9 +239,12 @@ the live stream too.
 - **Phase 2a — headless browser engine, no live view.** New `BROWSER` capability + `browser-ui`
   engine (Playwright, navigate/click/type/waitForVisible), the browser worker + pool with the
   authorized-target egress model, screenshot artifacts (with the redaction decision made), routed
-  through the shared-worker `/execute` path. A browser test runs and is viewable *after* — like any
+  through **Kubernetes pod-per-run isolation** (NOT the shared-worker `/execute` path, and NOT
+  `LOCAL_DOCKER` — see the security review). A browser test runs and is viewable *after* — like any
   other run. This is the smallest thing that makes UI testing real and unblocks the agent testing
-  the web tier. Everything hard (the sandbox) is here.
+  the web tier. Everything hard (the sandbox) is here — and per the review, the mandatory network
+  denylist, `/32` pinning, Chromium-sandbox decision, and at-capture redaction are all 2a blockers,
+  not later work.
 - **Phase 2b — live viewport.** The WebSocket CDP relay → the Studio center pane. Now the pane shows
   the live site (the reference's core), viewport slots into the frame already built.
 - **Phase 2c — a11y + visual as engines.** `axe-core` integration (ADA testing) and visual-diff
@@ -232,6 +277,29 @@ the live stream too.
 5. **Agent + browser under the spine** — once 2a exists, the agentic orchestrator can dispatch
    `BROWSER` runs with zero new orchestration code (it already dispatches by `executionType`), which
    is the real payoff: auditable autonomous UI testing that no incumbent has.
+
+## Security review (folded in)
+
+Reviewed by the `security-auditor` subagent against the referenced code; the two CRITICALs were
+verified by hand. The first draft framed two *code holes* as *product decisions* — corrected above.
+
+| # | Severity | Finding (must resolve before 2a build) |
+| --- | --- | --- |
+| 1 | Critical | Per-run CIDR pinning is enforced ONLY in the Kubernetes branch (`execution.js:189`); `LOCAL_DOCKER` ignores `effectiveEgressPolicy`. → BROWSER is K8s-only in 2a; exclude LOCAL_DOCKER in `createRun` pool selection. |
+| 2 | Critical | `validateEgressPolicy` has no RFC1918/link-local/metadata/loopback denylist (`execution-providers.js:24`). → add a hard, non-configurable denylist; a rebinding DNS answer of `169.254.169.254` currently passes. |
+| 3 | High | Hardened container likely forces Chromium `--no-sandbox` (renderer isolation off) for exactly the adversarial workload that needs it. → verify userns or budget gVisor/Kata. |
+| 4 | High | `redacted` is a self-asserted boolean, unverifiable for images, republished into evidence bundles (`runners.js:62`, `evidence.js:30`). → server-side/at-capture masking; refuse non-JSON until then. |
+| 5 | High | Live-viewport WS relay bypasses the `getRun`→`requirePermission` tenant check and has no audit. → viewer-ticket auth + connect audit event; no token-in-URL. |
+| 6 | Medium | DNS-pin mechanism + resolve/dispatch timing unspecified. → resolve immediately pre-dispatch; grant `/32`. |
+| 7 | Medium | "Declared additional origins" escape hatch must share the primary target's resolve→denylist→pin pipeline. |
+| 8 | Medium | Redaction scope must include trace/video, not just screenshots. |
+| 9 | Medium | Shared-worker path for BROWSER should be a blocking 2a fix (require isolated dispatch), not a "revisit". |
+| 10 | Low | IPv6 needs the same denylist once #2 exists. |
+| 11 | Low | `authorizedTarget` reuse does NOT bring the redirect-based SSRF defense (a browser must follow redirects). |
+
+**Net:** the design's shape holds, but the sandbox relaxation was under-specified in ways that would
+have shipped real holes. Findings 1, 2, 4, 5 are now mandatory pre-build requirements written into
+the sections above, not open questions.
 
 ## Connections
 - **Agent Studio** (`apps/web/app/studio/page.js`): the center pane's browser-chrome frame is already
