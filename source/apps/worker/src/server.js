@@ -24,7 +24,7 @@ const workerId = process.env.WORKER_ID || (process.env.HOSTNAME ? `worker-${proc
 const controllerUrl = process.env.EXECUTION_CONTROLLER_URL || "http://localhost:4200";
 const internalToken = process.env.CONTROLLER_INTERNAL_TOKEN;
 const endpoint = process.env.WORKER_ADVERTISED_URL || `http://localhost:${process.env.WORKER_PORT || 4100}`;
-const capabilities = (process.env.WORKER_CAPABILITIES || "functional,contract,security,performance,graphql,messaging,database").split(",");
+const capabilities = (process.env.WORKER_CAPABILITIES || "functional,contract,security,performance,graphql,messaging,database,browser").split(",");
 const active = new Map(); let draining = false;
 app.get("/health/live", (_req, res) => res.json({ status: "live" }));
 app.get("/health/ready", (_req, res) => res.status(draining ? 503 : 200).json({ status: draining ? "draining" : "ready", activeJobs: active.size }));

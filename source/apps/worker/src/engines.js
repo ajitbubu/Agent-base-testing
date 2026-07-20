@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TestEngine, TestEngineRegistry, migrateTestDefinition, validateTestDefinition } from "@aqp/test-schema";
 import { executeTest } from "./executor.js";
+import { executeBrowserTest } from "./browser-engine.js";
 
 const now = () => new Date().toISOString();
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -129,8 +130,13 @@ const database = new TestEngine(manifest("database", ["database"], ["postgresql"
   execute: async ({ definition, configuration = {}, adapters = {}, signal }) => { const source = { ...definition, ...configuration }; const startedAt = now(); const validation = validateReadOnlySql(source.query); if (!validation.valid) return { status: "invalid", startedAt, completedAt: now(), errors: validation.errors.map((message) => ({ code: "UNSAFE_SQL", message })) }; if (!adapters.postgresql) return { status: "failed", startedAt, completedAt: now(), errors: [{ code: "ADAPTER_UNAVAILABLE", message: "PostgreSQL validation adapter is unavailable" }] }; const rows = await adapters.postgresql.query({ query: validation.normalized, parameters: source.parameters || [], maxRows: Math.min(source.maxRows || 100, 1000), timeoutMs: Math.min(source.timeoutMs || 5000, 30000), readOnly: true, signal }); return { status: "passed", startedAt, completedAt: now(), summary: { rowCount: rows.length }, steps: [{ id: "database", status: "passed", response: { rowCount: rows.length, rows } }] }; }
 });
 
-export const engineRegistry = new TestEngineRegistry();
-for (const engine of [functional, contract, security, performance, graphql, messaging, database]) engineRegistry.register(engine);
+const browser = new TestEngine(manifest("browser-ui", ["browser"], ["http", "https"], ["element_visible", "text", "url"], { resourceRequirements: { cpu: "1000m", memory: "1Gi" } }), {
+  validate: validateDefinition,
+  execute: (context) => executeBrowserTest({ definition: migrateTestDefinition(context.definition), variables: context.variables, signal: context.signal })
+});
 
-const typeToEngine = Object.freeze({ functional: "rest-functional", contract: "contract", security: "security", performance: "performance", graphql: "graphql", messaging: "messaging", database: "database" });
+export const engineRegistry = new TestEngineRegistry();
+for (const engine of [functional, contract, security, performance, graphql, messaging, database, browser]) engineRegistry.register(engine);
+
+const typeToEngine = Object.freeze({ functional: "rest-functional", contract: "contract", security: "security", performance: "performance", graphql: "graphql", messaging: "messaging", database: "database", browser: "browser-ui" });
 export function resolveExecutionEngine(executionType, version) { return engineRegistry.resolve(typeToEngine[String(executionType || "functional").toLowerCase()], version); }

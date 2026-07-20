@@ -42,10 +42,13 @@ async function seed() {
   await prisma.networkPolicyProfile.upsert({ where: { poolId: "pool-local-demo" }, update: { restricted: true }, create: { id: "network-policy-local-demo", organizationId: "org-demo", projectId: "project-demo", poolId: "pool-local-demo", name: "Default deny demo policy", restricted: true, allowDns: true, egressAllowlist: [] } });
   await prisma.executionResourceProfile.upsert({ where: { poolId: "pool-local-demo" }, update: {}, create: { id: "resource-profile-local-demo", organizationId: "org-demo", poolId: "pool-local-demo", name: "Default isolated worker" } });
   await prisma.executionPoolAssignment.upsert({ where: { poolId_organizationId_projectId: { poolId: "pool-local-demo", organizationId: "org-demo", projectId: "project-demo" } }, update: { priority: 100 }, create: { id: "pool-assignment-local-demo", poolId: "pool-local-demo", organizationId: "org-demo", projectId: "project-demo", priority: 100 } });
-  // Browser runs get their own KUBERNETES pool. They are deliberately NOT added to
-  // pool-local-demo: LOCAL_DOCKER cannot enforce the per-run /32 egress policy that is the whole
-  // isolation boundary for a --no-sandbox Chromium (BROWSER_ENGINE_PHASE_A D4/D6).
-  await prisma.executionPool.upsert({ where: { id: "pool-browser-demo" }, update: { enabled: true, capabilities: ["BROWSER"] }, create: { id: "pool-browser-demo", organizationId: "org-demo", name: "Browser (Chromium)", type: "TENANT", provider: "KUBERNETES", capabilities: ["BROWSER"], namespace: "aqp-browser", restrictedNetwork: true } });
+  // Browser runs get their own KUBERNETES pool for production isolation. They are deliberately NOT
+  // added to pool-local-demo: LOCAL_DOCKER cannot enforce the per-run /32 egress policy that is the
+  // whole isolation boundary for a --no-sandbox Chromium (BROWSER_ENGINE_PHASE_A D4/D6).
+  // Seeded DISABLED: there is no local Kubernetes, and an enabled K8s pool would strand BROWSER runs
+  // in RETRYING. Disabled, BROWSER falls through to the shared worker's browser-ui engine (real local
+  // Chromium, with the T4 egress denylist applied in-engine). Enable it against a real cluster in prod.
+  await prisma.executionPool.upsert({ where: { id: "pool-browser-demo" }, update: { enabled: false, capabilities: ["BROWSER"] }, create: { id: "pool-browser-demo", organizationId: "org-demo", name: "Browser (Chromium)", type: "TENANT", provider: "KUBERNETES", capabilities: ["BROWSER"], enabled: false, namespace: "aqp-browser", restrictedNetwork: true } });
   // Default-deny with an empty allowlist. createRun would fall back to the same shape if this row
   // were missing; it exists so Lane C (resolved-IP /32 denylist) has a profile to extend.
   await prisma.networkPolicyProfile.upsert({ where: { poolId: "pool-browser-demo" }, update: { restricted: true }, create: { id: "network-policy-browser-demo", organizationId: "org-demo", projectId: "project-demo", poolId: "pool-browser-demo", name: "Default deny browser policy", restricted: true, allowDns: true, egressAllowlist: [] } });

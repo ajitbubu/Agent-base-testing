@@ -2,15 +2,26 @@ export const assertionTypes = [
   "status",
   "json_path",
   "header",
-  "response_time"
+  "response_time",
+  // Browser (BROWSER_ENGINE_PHASE_A): assert on the rendered page, not an HTTP response.
+  "element_visible",
+  "text",
+  "url"
 ];
 
 export const TEST_DEFINITION_VERSION = "aqp-test/v2";
 export const SUPPORTED_TEST_DEFINITION_VERSIONS = Object.freeze(["aqp-test/v1", TEST_DEFINITION_VERSION]);
 export const stepTypes = Object.freeze([
   "http", "graphql", "publish", "consume", "database", "wait", "conditional",
-  "loop", "extract", "assert", "cleanup", "plugin"
+  "loop", "extract", "assert", "cleanup", "plugin",
+  // Browser UI step types driven by the browser-ui (Playwright) engine.
+  "navigate", "click", "type", "waitForVisible"
 ]);
+
+// The step types the browser-ui engine drives. A browser test is one whose steps
+// are all in this set; a non-browser step in a browser test (or vice versa) is a
+// scoping error the validator flags.
+export const browserStepTypes = Object.freeze(["navigate", "click", "type", "waitForVisible"]);
 
 export function migrateTestDefinition(test) {
   if (!test || typeof test !== "object") return test;
@@ -47,12 +58,23 @@ export function validateTestDefinition(test) {
     if (step.type === "database" && !step.queryTemplateId) errors.push(`steps[${index}].queryTemplateId is required.`);
     if (step.type === "wait" && (!Number.isFinite(step.durationMs) || step.durationMs < 0 || step.durationMs > 30000)) errors.push(`steps[${index}].durationMs must be between 0 and 30000.`);
     if (step.type === "loop" && (!Number.isInteger(step.maxIterations) || step.maxIterations < 1 || step.maxIterations > 100)) errors.push(`steps[${index}].maxIterations must be between 1 and 100.`);
+    if (step.type === "navigate" && !step.url) errors.push(`steps[${index}].url is required.`);
+    if (step.type === "click" && !step.selector) errors.push(`steps[${index}].selector is required.`);
+    if (step.type === "type" && (!step.selector || typeof step.text !== "string")) errors.push(`steps[${index}] type requires selector and text.`);
+    if (step.type === "waitForVisible" && !step.selector) errors.push(`steps[${index}].selector is required.`);
     for (const assertion of step.assertions || []) {
       if (!assertionTypes.includes(assertion.type)) {
         errors.push(`Unsupported assertion type: ${assertion.type}`);
       }
     }
   }
+
+  // Step-type scoping: a browser test drives a real browser; mixing it with an HTTP/
+  // protocol step in one definition is a mistake (the engines are different runtimes).
+  const stepKinds = (test?.steps || []).map((step) => step?.type);
+  const hasBrowser = stepKinds.some((type) => browserStepTypes.includes(type));
+  const hasProtocol = stepKinds.some((type) => ["http", "graphql", "publish", "consume", "database"].includes(type));
+  if (hasBrowser && hasProtocol) errors.push("A test cannot mix browser steps with HTTP/protocol steps.");
 
   return { valid: errors.length === 0, errors };
 }

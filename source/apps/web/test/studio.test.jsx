@@ -41,8 +41,23 @@ describe("Agent Studio three-pane cockpit", () => {
     render(<StudioPage />);
     await waitFor(() => expect(screen.getByText("https://jsonplaceholder.typicode.com")).toBeVisible());
     expect(screen.getByText("sample-get-todo")).toBeVisible();
-    // The Phase-2 browser caveat is stated, not hidden.
-    expect(screen.getByText(/browser view is Phase 2/i)).toBeVisible();
+  });
+
+  test("browser run renders the captured screenshot as the live page", async () => {
+    const shot = "data:image/jpeg;base64,/9j/4AAQSkZJRA==";
+    const BROWSER_RUN = { id: "tr-1", status: "passed", executionType: "browser", testCaseId: "browser-example", snapshot: { steps: [{ id: "nav", name: "Open example.com", type: "navigate", url: "https://example.com" }] }, result: { status: "passed", screenshot: shot, steps: [{ id: "nav", status: "passed", screenshot: shot }] } };
+    vi.spyOn(api, "apiFetch").mockImplementation(async (path) => {
+      if (path === "/api/projects") return PROJECTS;
+      if (path.endsWith("/service-accounts")) return SERVICE_ACCOUNTS;
+      if (path.endsWith("/agent-runs")) return [AGENT_RUN];
+      if (path.startsWith("/api/agent-runs/")) return AGENT_RUN;
+      if (path.startsWith("/api/test-runs/")) return BROWSER_RUN;
+      return [];
+    });
+    render(<StudioPage />);
+    const img = await screen.findByRole("img", { name: /rendered page/i });
+    expect(img).toHaveAttribute("src", shot);
+    expect(screen.getByText("Browser (headless Chromium)")).toBeVisible();
   });
 
   test("right pane renders the executed test's steps + assertions", async () => {

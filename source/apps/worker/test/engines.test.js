@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { engineRegistry, resolveExecutionEngine, validateReadOnlySql, compareOpenApiDocuments } from "../src/engines.js";
 
 test("registry exposes all built-in engine capabilities and resolves versions", () => {
-  assert.deepEqual(engineRegistry.list().map((item) => item.id).sort(), ["contract", "database", "graphql", "messaging", "performance", "rest-functional", "security"]);
+  assert.deepEqual(engineRegistry.list().map((item) => item.id).sort(), ["browser-ui", "contract", "database", "graphql", "messaging", "performance", "rest-functional", "security"]);
   assert.equal(resolveExecutionEngine("FUNCTIONAL").manifest.id, "rest-functional");
   assert.throws(() => engineRegistry.resolve("missing"), /No compatible engine/);
 });

@@ -49,6 +49,24 @@ export default function StudioPage() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("steps");
 
+  // Browser quick-run: type a URL, drive a real headless Chromium, watch the
+  // screenshot land in the center pane. Creates a browser test + run directly.
+  const [browserUrl, setBrowserUrl] = useState("https://example.com");
+  const [browserBusy, setBrowserBusy] = useState(false);
+  async function runBrowserTest() {
+    if (!projectId || !browserUrl.trim()) return;
+    setBrowserBusy(true); setError("");
+    try {
+      const url = browserUrl.trim();
+      const test = await apiPost("/api/tests", {
+        projectId, name: `Browser: ${url}`, schemaVersion: "aqp-test/v2",
+        steps: [{ id: "nav", type: "navigate", name: `Open ${url}`, url, assertions: [{ type: "url", operator: "contains", expected: url.replace(/^https?:\/\//, "").split("/")[0] }] }]
+      });
+      const run = await apiPost(`/api/tests/${test.id}/run`, { executionType: "browser" }, { headers: { "Idempotency-Key": crypto.randomUUID() } });
+      setSelectedRunId(null); setSelectedTestRunId(run.id); setTab("steps");
+    } catch (e) { setError(e.message); } finally { setBrowserBusy(false); }
+  }
+
   // Open-source code export (roadmap E1): fetch the runnable Playwright code for
   // the test the agent ran. Read-only; the user owns the output — download it and
   // it runs with zero dependency on this platform.
@@ -88,6 +106,11 @@ export default function StudioPage() {
   const transcript = useMemo(() => buildTranscript({ runDetail, dispatched, projectName }), [runDetail, dispatched, projectName]);
   const steps = testRun?.snapshot?.steps || [];
   const baseUrl = testRun?.snapshot?.environment?.baseUrl || "—";
+  // A browser run carries a screenshot in its result (top-level or the latest step).
+  const resultSteps = testRun?.result?.steps || [];
+  const screenshot = testRun?.result?.screenshot || resultSteps.map((s) => s.screenshot).filter(Boolean).at(-1) || null;
+  const isBrowserRun = testRun?.executionType === "browser" || steps.some((s) => ["navigate", "click", "type", "waitForVisible"].includes(s.type));
+  const browserUrlShown = steps.find((s) => s.type === "navigate")?.url || baseUrl;
 
   async function startRun() {
     if (!projectId || !selectedSa) return;
@@ -145,22 +168,41 @@ export default function StudioPage() {
         {/* CENTER — live view / execution */}
         <Pane>
           <PaneHeader icon={<Radio className="h-4 w-4" />} title="Live view">
-            <span className="text-xs text-muted-foreground">API execution · browser view is Phase 2</span>
+            <span className="text-xs text-muted-foreground">{isBrowserRun ? "Browser (headless Chromium)" : "API execution"}</span>
           </PaneHeader>
-          <div className="flex min-h-0 flex-1 flex-col p-3">
-            {/* Browser-chrome frame: reserved for the live browser viewport (Phase 2). Today it hosts the API execution theater. */}
+          <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+            {/* Browser quick-run: point at a URL, run a real browser test, see the page. */}
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); runBrowserTest(); }}>
+              <input
+                value={browserUrl}
+                onChange={(e) => setBrowserUrl(e.target.value)}
+                placeholder="https://example.com"
+                aria-label="URL to test"
+                className="h-9 flex-1 rounded-md border border-input bg-card px-3 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:border-ring"
+              />
+              <Button size="sm" type="submit" disabled={browserBusy}>{browserBusy ? "Starting…" : "Test in browser"}</Button>
+            </form>
+
+            {/* Browser-chrome frame: the live page (screenshot-after) or the API execution list. */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border">
               <div className="flex items-center gap-2 border-b border-border bg-gray-50 px-3 py-2">
                 <span className="flex gap-1"><Dot /><Dot /><Dot /></span>
-                <div className="ml-2 flex-1 truncate rounded bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground">{baseUrl}</div>
+                <div className="ml-2 flex-1 truncate rounded bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground">{isBrowserRun ? browserUrlShown : baseUrl}</div>
+                {testRun && <StatusBadge status={String(testRun.status).toLowerCase()}>{testRun.status}</StatusBadge>}
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto bg-gray-50/50 p-3">
-                {!dispatched.length && (
+                {screenshot && (
+                  <img src={screenshot} alt="Rendered page" className="w-full rounded border border-border shadow-sm" />
+                )}
+                {!screenshot && isBrowserRun && testActive && (
+                  <div className="flex h-full items-center justify-center"><Muted>Driving the browser…</Muted></div>
+                )}
+                {!screenshot && !dispatched.length && !isBrowserRun && (
                   <div className="flex h-full flex-col items-center justify-center text-center">
-                    <Muted>No execution yet. The live viewport shows the browser once the browser engine ships (Phase 2); until then this pane streams API execution.</Muted>
+                    <Muted>Point at a URL above to run a live browser test, or start an agent run to stream API execution.</Muted>
                   </div>
                 )}
-                {dispatched.map((r) => {
+                {!screenshot && dispatched.map((r) => {
                   const active = r.id === activeTestRunId;
                   return (
                     <button
@@ -200,7 +242,9 @@ export default function StudioPage() {
                   <span className="font-mono text-xs font-semibold text-muted-foreground">{i + 1}.</span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-gray-900">{step.name || step.id}</p>
-                    <p className="truncate font-mono text-xs text-brand-600">{step.request?.method} {step.request?.url}</p>
+                    <p className="truncate font-mono text-xs text-brand-600">
+                      {step.request ? `${step.request.method} ${step.request.url}` : `${step.type}${step.url ? ` ${step.url}` : ""}${step.selector ? ` ${step.selector}` : ""}${step.text ? ` "${step.text}"` : ""}`}
+                    </p>
                     <ul className="mt-1.5 space-y-1">
                       {(step.assertions || []).map((a, j) => (
                         <li key={j} className="text-xs text-muted-foreground">
