@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { context, propagation, trace } from "@opentelemetry/api";
+import { isNeverAllowlistable, classifyEgressAddress } from "./egress.js";
 const tracer = trace.getTracer("aqp-isolation");
 
 const digestPattern = /@sha256:[a-f0-9]{64}$/;
@@ -24,7 +25,17 @@ export function verifyExecutionEnvelope(envelope, secret) {
 export function validateEgressPolicy(policy, { restrictedProduction = process.env.NODE_ENV === "production" } = {}) {
   const allowlist = policy?.egressAllowlist || [];
   if (restrictedProduction && allowlist.some((entry) => entry === "*" || entry.cidr === "0.0.0.0/0" || entry.cidr === "::/0")) throw new Error("Wildcard internet egress is forbidden in restricted production mode");
-  for (const entry of allowlist) if (typeof entry === "object" && entry.cidr && !/^([0-9a-f:.]+)\/\d+$/i.test(entry.cidr)) throw new Error("Egress entries must use explicit CIDR blocks");
+  for (const entry of allowlist) {
+    if (typeof entry === "object" && entry.cidr && !/^([0-9a-f:.]+)\/\d+$/i.test(entry.cidr)) throw new Error("Egress entries must use explicit CIDR blocks");
+    // Config-time half of the T4 denylist: an allowlist may never open a link-local /
+    // metadata / loopback / CGNAT range (an explicit RFC1918/ULA internal target is
+    // still permitted). The resolve-time half — resolveEgressTarget on the dispatched
+    // IP — is the DNS-rebinding defense applied when a run is dispatched.
+    if (typeof entry === "object" && entry.cidr && isNeverAllowlistable(entry.cidr.split("/")[0])) {
+      const { reason } = classifyEgressAddress(entry.cidr.split("/")[0]);
+      throw new Error(`Egress allowlist entry ${entry.cidr} targets a disallowed range: ${reason}`);
+    }
+  }
   return { restricted: policy?.restricted !== false, allowDns: policy?.allowDns !== false, egressAllowlist: allowlist, controlPlaneEndpoints: policy?.controlPlaneEndpoints || [], artifactEndpoints: policy?.artifactEndpoints || [] };
 }
 
