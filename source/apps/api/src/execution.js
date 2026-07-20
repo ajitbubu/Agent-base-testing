@@ -10,12 +10,15 @@ import { MeteringService } from "./production.js";
 
 const tracer = trace.getTracer("aqp-execution");
 
-const types = new Set(["FUNCTIONAL", "CONTRACT", "SECURITY", "PERFORMANCE", "GRAPHQL", "MESSAGING", "DATABASE"]);
-const defaultEngines = Object.freeze({ FUNCTIONAL: "rest-functional", CONTRACT: "contract", SECURITY: "security", PERFORMANCE: "performance", GRAPHQL: "graphql", MESSAGING: "messaging", DATABASE: "database" });
+const types = new Set(["FUNCTIONAL", "CONTRACT", "SECURITY", "PERFORMANCE", "GRAPHQL", "MESSAGING", "DATABASE", "BROWSER"]);
+const defaultEngines = Object.freeze({ FUNCTIONAL: "rest-functional", CONTRACT: "contract", SECURITY: "security", PERFORMANCE: "performance", GRAPHQL: "graphql", MESSAGING: "messaging", DATABASE: "database", BROWSER: "browser-ui" });
+// Execution types that are gated behind both a kill switch and a plan entitlement. Browser runs
+// carry a full Chromium per run, so they are metered and entitled separately from HTTP engines.
+const gatedTypes = ["SECURITY", "PERFORMANCE", "BROWSER"];
 const serializeRun = (run) => ({ ...run, status: run.status.toLowerCase(), executionType: run.executionType.toLowerCase() });
 const actorData = (auth) => auth.kind === "user" ? { initiatedByUserId: auth.subjectId } : { initiatedByServiceAccountId: auth.subjectId };
 
-function assertSecretReferencesOnly(value, path = "variables") {
+export function assertSecretReferencesOnly(value, path = "variables") {
   if (!value || typeof value !== "object") return;
   for (const [key, child] of Object.entries(value)) {
     if (key === "secretRef") continue;
@@ -48,17 +51,22 @@ export class ExecutionService {
     const test = await this.repository.getTestRecord(input.testId);
     if (!test?.versions[0]) throw new NotFoundError("Test");
     await requireProject(this.repository, this.auth, test.projectId, Permissions.RUN_EXECUTE);
+    // Project-scoped global variables (roadmap E2): merged beneath the per-run
+    // variables so a per-run value always overrides a global of the same name.
+    // Secret references in globals are collected + gated exactly like per-run ones.
+    const projectGlobals = (await this.client.project.findUnique({ where: { id: test.projectId }, select: { globalVariables: true } }))?.globalVariables || {};
+    const mergedVariables = { ...projectGlobals, ...(input.variables || {}) };
     if (this.featureFlagService) {
       const flagContext = { organizationId: this.auth.organizationId, projectId: test.projectId, subjectId: this.auth.subjectId };
       await this.featureFlagService.assertEnabled("execution.enabled", flagContext);
-      if (["SECURITY", "PERFORMANCE"].includes(executionType)) await this.featureFlagService.assertEnabled(`${executionType.toLowerCase()}.enabled`, flagContext);
+      if (gatedTypes.includes(executionType)) await this.featureFlagService.assertEnabled(`${executionType.toLowerCase()}.enabled`, flagContext);
     }
     if (this.entitlementService) {
-      if (["SECURITY", "PERFORMANCE"].includes(executionType)) await this.entitlementService.assertEnabled(`${executionType.toLowerCase()}.testing`);
+      if (gatedTypes.includes(executionType)) await this.entitlementService.assertEnabled(`${executionType.toLowerCase()}.testing`);
     }
-    assertSecretReferencesOnly(input.variables || {});
+    assertSecretReferencesOnly(mergedVariables);
     assertSecretReferencesOnly(input.environmentConfiguration || {}, "environmentConfiguration");
-    const requestedSecretReferences = collectSecretReferences([input.variables || {}, input.environmentConfiguration || {}, test.versions[0].definition]);
+    const requestedSecretReferences = collectSecretReferences([mergedVariables, input.environmentConfiguration || {}, test.versions[0].definition]);
     if (requestedSecretReferences.length) {
       requirePermission(this.auth, Permissions.SECRET_USE, test.projectId);
       const secretRecords = await this.client.secretReference.findMany({ where: { organizationId: this.auth.organizationId, AND: [{ OR: [{ projectId: test.projectId }, { projectId: null }] }, { OR: [{ id: { in: requestedSecretReferences } }, { referenceUri: { in: requestedSecretReferences } }] }] } });
@@ -92,8 +100,8 @@ export class ExecutionService {
     let run;
     try {
       run = await this.client.$transaction(async (tx) => {
-        const created = await tx.testRun.create({ data: { id: runId, organizationId: this.auth.organizationId, projectId: test.projectId, testCaseId: test.id, testVersionId: version.id, status: "QUEUED", executionType, executionRegion: route?.regionId, engineId: engine?.key || engineKey, engineVersion: engineVersion?.version || "1.0.0", protocol: input.protocol || engineVersion?.protocols?.[0] || null, idempotencyKey, poolId: pool?.id || null, snapshot: version.definition, variables: input.variables || {}, timeoutAt: new Date(Date.now() + timeoutMs), agentRunId: input.agentRunId || null, ...actorData(this.auth) } });
-        await tx.executionSnapshot.create({ data: { id: nanoid(), runId, organizationId: this.auth.organizationId, projectId: test.projectId, testDefinitionVersion: version.version, testDefinition: version.definition, environmentConfigurationVersion: input.environmentConfigurationVersion || null, environmentConfiguration: input.environmentConfiguration || {}, apiDefinitionVersion: input.apiDefinitionVersion || null, runtimeVariables: input.variables || {}, secretReferences: requestedSecretReferences, workerRuntimeVersion: process.env.WORKER_RUNTIME_VERSION || "aqp-worker-local", workerImageDigest: engineVersion?.imageDigest || workerImageDigest, effectiveEgressPolicy, executionType, executionRegion: route?.regionId, engineId: engine?.key || engineKey, engineVersion: engineVersion?.version || "1.0.0", protocol: input.protocol || engineVersion?.protocols?.[0] || null, initiatingPrincipal: { kind: this.auth.kind, id: this.auth.subjectId } } });
+        const created = await tx.testRun.create({ data: { id: runId, organizationId: this.auth.organizationId, projectId: test.projectId, testCaseId: test.id, testVersionId: version.id, status: "QUEUED", executionType, executionRegion: route?.regionId, engineId: engine?.key || engineKey, engineVersion: engineVersion?.version || "1.0.0", protocol: input.protocol || engineVersion?.protocols?.[0] || null, idempotencyKey, poolId: pool?.id || null, snapshot: version.definition, variables: mergedVariables, timeoutAt: new Date(Date.now() + timeoutMs), agentRunId: input.agentRunId || null, ...actorData(this.auth) } });
+        await tx.executionSnapshot.create({ data: { id: nanoid(), runId, organizationId: this.auth.organizationId, projectId: test.projectId, testDefinitionVersion: version.version, testDefinition: version.definition, environmentConfigurationVersion: input.environmentConfigurationVersion || null, environmentConfiguration: input.environmentConfiguration || {}, apiDefinitionVersion: input.apiDefinitionVersion || null, runtimeVariables: mergedVariables, secretReferences: requestedSecretReferences, workerRuntimeVersion: process.env.WORKER_RUNTIME_VERSION || "aqp-worker-local", workerImageDigest: engineVersion?.imageDigest || workerImageDigest, effectiveEgressPolicy, executionType, executionRegion: route?.regionId, engineId: engine?.key || engineKey, engineVersion: engineVersion?.version || "1.0.0", protocol: input.protocol || engineVersion?.protocols?.[0] || null, initiatingPrincipal: { kind: this.auth.kind, id: this.auth.subjectId } } });
         const traceContext = {}; propagation.inject(context.active(), traceContext);
         await tx.executionJob.create({ data: { id: jobId, runId, maxAttempts: Math.max(1, Math.min(Number(input.maxAttempts || 3), 10)), traceContext } });
         await tx.executionEvent.create({ data: { runId, type: "status", status: "QUEUED", progress: 0, payload: {} } });
@@ -107,6 +115,26 @@ export class ExecutionService {
     if (this.meteringService) await this.meteringService.record({ meterKey: "executions", idempotencyKey: runId, projectId: test.projectId, source: "execution.created", dimensions: { executionType, engineId: engine?.key || engineKey, regionId: route?.regionId } });
     process.stdout.write(`${JSON.stringify({ level: "info", component: "control-plane", message: "execution queued", runId, jobId, organizationId: this.auth.organizationId, projectId: test.projectId })}\n`);
     return { run: serializeRun(run), duplicate: false };
+  }
+
+  // Data parameterization (roadmap E2): run one test over a data set — one run per
+  // row, each row's variables layered over `input.variables` (row wins) and, inside
+  // createRun, over the project globals. Deterministic per-row idempotency keys so a
+  // retried matrix dedupes row-for-row rather than collapsing to a single run. This
+  // is pure orchestration over createRun: every run still passes quota, secret, pool,
+  // region, and metering gates individually.
+  async createRunMatrix(input, dataset, idempotencyKey) {
+    if (!idempotencyKey) throw new ValidationError("Idempotency-Key header is required");
+    if (!Array.isArray(dataset) || dataset.length === 0) throw new ValidationError("dataset must be a non-empty array of variable rows");
+    if (dataset.length > 100) throw new ValidationError("dataset is limited to 100 rows per matrix");
+    if (dataset.some((row) => !row || typeof row !== "object" || Array.isArray(row))) throw new ValidationError("each dataset row must be an object of key/value pairs");
+    const runs = [];
+    for (const [index, row] of dataset.entries()) {
+      const rowInput = { ...input, variables: { ...(input.variables || {}), ...row } };
+      const result = await this.createRun(rowInput, `${idempotencyKey}:row:${index}`);
+      runs.push({ index, ...result });
+    }
+    return { total: runs.length, runs };
   }
 
   async getRun(runId) {
@@ -253,6 +281,9 @@ export class ExecutionController {
     const records = [metering.record({ meterKey: "execution-duration", idempotencyKey: job.runId, quantity: durationSeconds, ...common }), metering.record({ meterKey: "compute", idempotencyKey: job.runId, quantity: Number(result.usage?.cpuSeconds || durationSeconds), ...common })];
     if (job.run.executionType === "SECURITY") records.push(metering.record({ meterKey: "security-scans", idempotencyKey: job.runId, quantity: 1, ...common }));
     if (job.run.executionType === "PERFORMANCE") records.push(metering.record({ meterKey: "performance", idempotencyKey: job.runId, quantity: Number(result.metrics?.virtualUserMinutes || 0), ...common }));
+    // A browser run holds a Chromium pod for its whole duration, so it meters wall-clock seconds
+    // rather than request count -- the generic compute meter understates it badly.
+    if (job.run.executionType === "BROWSER") records.push(metering.record({ meterKey: "browser", idempotencyKey: job.runId, quantity: durationSeconds, ...common }));
     if (result.metrics?.bytesReceived || result.metrics?.bytesSent) records.push(metering.record({ meterKey: "transfer", idempotencyKey: job.runId, quantity: Number(result.metrics?.bytesReceived || 0) + Number(result.metrics?.bytesSent || 0), ...common }));
     await Promise.all(records).catch(() => {});
   }

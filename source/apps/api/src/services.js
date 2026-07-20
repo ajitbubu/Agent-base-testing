@@ -1,5 +1,6 @@
 import { validateTestDefinition } from "@aqp/test-schema";
 import { exportTest } from "./test-export.js";
+import { assertSecretReferencesOnly } from "./execution.js";
 import { NotFoundError, ValidationError, AuthorizationError } from "./errors.js";
 import { summarizeOpenApi } from "./openapi.js";
 import { Permissions, effectivePermissions, requirePermission, requireProject } from "./authorization.js";
@@ -37,6 +38,24 @@ export class ControlPlaneService {
   }
 
   async listTests(projectId) { await requireProject(this.repository, this.auth, projectId, Permissions.TEST_READ); return this.repository.listTests(projectId); }
+
+  // Project-scoped global variables (roadmap E2). Read is RUN_READ (anyone who can
+  // run needs to see what will be substituted); write is PROJECT_ADMIN. Sensitive
+  // keys must use { secretRef } — rejected here at authoring, not only at dispatch.
+  async getProjectVariables(projectId) {
+    await requireProject(this.repository, this.auth, projectId, Permissions.RUN_READ);
+    const project = await this.client.project.findFirst({ where: { id: projectId, organizationId: this.auth.organizationId }, select: { globalVariables: true } });
+    if (!project) throw new NotFoundError("Project");
+    return project.globalVariables || {};
+  }
+
+  async setProjectVariables(projectId, variables) {
+    await requireProject(this.repository, this.auth, projectId, Permissions.PROJECT_ADMIN);
+    if (!variables || typeof variables !== "object" || Array.isArray(variables)) throw new ValidationError("variables must be an object of key/value pairs");
+    assertSecretReferencesOnly(variables, "globalVariables");
+    const updated = await this.client.project.update({ where: { id: projectId }, data: { globalVariables: variables }, select: { globalVariables: true } });
+    return updated.globalVariables;
+  }
   async listRuns(projectId) { await requireProject(this.repository, this.auth, projectId, Permissions.RUN_READ); return this.repository.listRuns(projectId); }
   async listApiDefinitions(projectId) { await requireProject(this.repository, this.auth, projectId, Permissions.API_READ); return this.repository.listApiDefinitions(projectId); }
 

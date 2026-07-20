@@ -31,6 +31,7 @@ model Project {
   organizationId        String                    @map("organization_id")
   name                  String
   description           String?
+  globalVariables       Json                      @default("{}") @map("global_variables")
   createdAt             DateTime                  @default(now()) @map("created_at")
   updatedAt             DateTime                  @updatedAt @map("updated_at")
   organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -2880,6 +2881,7 @@ enum ExecutionType {
   GRAPHQL
   MESSAGING
   DATABASE
+  BROWSER
 }
 
 enum JobStatus {

@@ -267,6 +267,16 @@ export function createApp({ client = prisma, fetchImpl = fetch, identityProvider
   app.post("/api/projects", asyncRoute(async (req, res) => res.status(201).json(await req.service.createProject(req.body || {}))));
   app.get("/api/projects/:projectId", asyncRoute(async (req, res) => res.json(await req.service.getProject(req.params.projectId))));
   app.get("/api/projects/:projectId/tests", asyncRoute(async (req, res) => res.json(await req.service.listTests(req.params.projectId))));
+  app.get("/api/projects/:projectId/variables", asyncRoute(async (req, res) => res.json({ variables: await req.service.getProjectVariables(req.params.projectId) })));
+  app.put("/api/projects/:projectId/variables", asyncRoute(async (req, res) => {
+    const variables = await req.service.setProjectVariables(req.params.projectId, req.body?.variables ?? req.body);
+    await req.auditService.record({ organizationId: req.auth.organizationId, projectId: req.params.projectId, actorUserId: req.auth.kind === "user" ? req.auth.subjectId : null, actorType: req.auth.kind, category: "PLATFORM_ADMIN", action: "project.variables.updated", resourceType: "project", resourceId: req.params.projectId, metadata: { keys: Object.keys(variables) } }).catch(() => {});
+    res.json({ variables });
+  }));
+  app.post("/api/tests/:testId/run-matrix", asyncRoute(async (req, res) => {
+    const result = await req.executionService.createRunMatrix({ ...(req.body || {}), testId: req.params.testId }, req.body?.dataset, req.get("idempotency-key"));
+    res.status(202).json(result);
+  }));
   app.post("/api/tests", asyncRoute(async (req, res) => res.status(201).json(await req.service.saveTest(req.body))));
   app.get("/api/tests/:testId/export", asyncRoute(async (req, res) => {
     const exported = await req.service.exportTest(req.params.testId, { format: req.query.format });
