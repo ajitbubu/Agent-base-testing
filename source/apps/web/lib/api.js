@@ -16,8 +16,16 @@ export async function apiFetch(path, { signal, headers = {} } = {}) {
 }
 
 export async function apiPost(path, body, { headers = {} } = {}) {
+  return apiWrite("POST", path, body, headers);
+}
+
+export async function apiPut(path, body, { headers = {} } = {}) {
+  return apiWrite("PUT", path, body, headers);
+}
+
+async function apiWrite(method, path, body, headers = {}) {
   const res = await fetch(`${apiUrl}${path}`, {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json", ...authHeaders, ...headers },
     body: JSON.stringify(body ?? {}),
   });
